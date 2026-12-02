@@ -8,9 +8,6 @@ name: Release
 # still read magpie-releases only.
 
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
       version:

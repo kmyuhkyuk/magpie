@@ -13,9 +13,6 @@ name: Channels on GitHub
 # a feed can't be read its file stays as it was.
 
 on:
-  schedule:
-    - cron: '41 * * * *'
-  # a release is out: an urgent one is Stable's and Daily's at once
   workflow_run:
     workflows: [Release]
     types: [completed]

@@ -55,6 +55,7 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+	"math"
 
 	"github.com/tidwall/gjson"
 
@@ -317,7 +318,7 @@ func piDesktopU32(n int) int {
 	if n <= 0 {
 		return 0
 	}
-	return min(n, 1<<32-1)
+	return min(n, math.MaxInt)
 }
 
 // piDesktopAlias is name cut to the characters PI-Desktop keeps in an

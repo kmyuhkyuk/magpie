@@ -12,8 +12,6 @@ name: Docker daily
 # stays where it was. Releases themselves go out as fast as ever.
 
 on:
-  schedule:
-    - cron: '53 * * * *'
   # a release's image is pushed: an urgent one is Daily at once
   workflow_run:
     workflows: [Docker]
