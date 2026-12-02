@@ -537,6 +537,191 @@ for (const [ename, engine] of [["chromium", chromium], ["webkit", webkit]]) {
     }
     await ctx.close();
   }
+
+  // A flick up deals the card in the hand: it flies off as thrown, the
+  // camera follows it out, it lands on its edge on the floor and comes to
+  // rest standing, the camera low and its view kicked in at the landing,
+  // and holds it face on, large, the bar out of the way. A touch brings
+  // camera and card back. A flick deals after the finger rested first, and
+  // up at a slant; a fast one deals before the finger lifts, which a
+  // trackpad does late and a phone's edge swipe never; ↑ deals too, and a
+  // touch on the strip beside the card's buttons reaches the card. A slow
+  // drag, or a middling one that stopped before the finger lifted, only
+  // turns it, and so does any flick or ↑ with reduced motion. A harder
+  // flick throws it further.
+  for (const [width, motion] of [[1280, "no-preference"], [390, "no-preference"], [1280, "reduce"]]) {
+    const name = `${ename}-${width}-deal${motion === "reduce" ? "-still" : ""}`, H = width > 600 ? 820 : 844;
+    runs++;
+    const ctx = await browser.newContext({ viewport: { width, height: H }, locale: "en", deviceScaleFactor: 2, reducedMotion: motion });
+    await fakePictures(ctx);
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(String(e)));
+    try {
+      await page.goto(`${base}/cards?lang=en`, { waitUntil: "load" });
+      await page.waitForFunction(() => window.__deck && window.__deck.big.size > 0, null, { timeout: 15000 });
+      await settle(page);
+      await page.keyboard.press("Enter");
+      await page.waitForFunction(() => { const d = window.__deck; return d.big.has(d.state.held) && d.big.get(d.state.held).w >= 640; }, null, { timeout: 8000 });
+      const still = () => page.waitForFunction(() => window.__deck.state.hand < 2e-4, null, { timeout: 30000, polling: 100 });
+      await settle(page);
+      await still();
+      const held = await page.evaluate(() => window.__deck.state.held);
+      const view = () => page.evaluate(() => {
+        const d = window.__deck, i = d.state.held, c = d.camera;
+        let x0 = 9, x1 = -9, y0 = 9, y1 = -9;
+        for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+          const v = d.P[i].clone().set((x * d.CW) / 2, (y * d.CH) / 2, 0).multiplyScalar(d.S[i]).applyQuaternion(d.Q[i]).add(d.P[i]).project(c);
+          x0 = Math.min(x0, v.x); x1 = Math.max(x1, v.x); y0 = Math.min(y0, v.y); y1 = Math.max(y1, v.y);
+        }
+        const n = d.P[i].clone().set(0, 0, 1).applyQuaternion(d.Q[i]), to = c.position.clone().sub(d.P[i]).normalize();
+        return { w: (x1 - x0) / 2, h: (y1 - y0) / 2, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, face: n.dot(to), fov: c.fov, cam: c.position.toArray() };
+      });
+      const before = await view(), heldAt0 = await page.evaluate(() => window.__deck.P[window.__deck.state.held].toArray());
+      const cx = width / 2, cy = H / 2;
+      // the finger down, resting `rest` ms, n moves of (dx, dy) `gap` ms
+      // apart, resting `stop` ms more, and up
+      const fling = async (x, y, dx, dy, n, gap, rest = 0, stop = 0) => {
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        if (rest) await page.waitForTimeout(rest);
+        for (let k = 1; k <= n; k++) { await page.mouse.move(x + k * dx, y + k * dy); if (gap) await page.waitForTimeout(gap); }
+        if (stop) await page.waitForTimeout(stop);
+        await page.mouse.up();
+      };
+      const dealt = () => page.evaluate(() => window.__deck.state.deal);
+      const undeal = async () => {
+        await page.mouse.click(cx, cy);
+        await page.waitForFunction(() => window.__deck.state.deal === null, null, { timeout: 2000 });
+        await settle(page);
+        await still();
+      };
+      // slow, up the card: a turn
+      await fling(cx, cy, 0, -8, 12, 30);
+      assert.equal(await dealt(), null, "a slow drag dealt the card");
+      await still();
+      // a middling drag that stopped before the finger lifted: a turn
+      await fling(cx, cy + 80, 0, -8, 8, 16, 0, 250);
+      assert.equal(await dealt(), null, "a middling drag the finger stopped before lifting dealt the card");
+      await still();
+      // the strip the card's buttons sit in reaches the card beside them
+      const strip = await page.evaluate(() => { const r = document.querySelector(".dk-acts").getBoundingClientRect(); return [6, r.top + r.height / 2]; });
+      assert.equal(await page.evaluate(([x, y]) => document.elementFromPoint(x, y).id, strip), "dk-gl", "the buttons' strip covers the card beside them");
+      if (motion !== "reduce") {
+        // the finger rests first, then flicks: a deal
+        await fling(cx, cy + 80, 0, -45, 4, 0, 600);
+        assert.ok(await page.waitForFunction(() => window.__deck.state.deal, null, { timeout: 2000 }).catch(() => null), "a flick after the finger rested didn't deal the card");
+        await undeal();
+        // fast, and the finger never lifts (a trackpad's late click, a
+        // phone's edge swipe): a deal at once, and the lift then is nothing
+        await page.mouse.move(cx, cy + 80);
+        await page.mouse.down();
+        for (let k = 1; k <= 4; k++) await page.mouse.move(cx, cy + 80 - k * 45);
+        assert.ok(await page.waitForFunction(() => window.__deck.state.deal, null, { timeout: 2000 }).catch(() => null), "a fast flick didn't deal before the finger lifted");
+        await page.mouse.move(cx + 200, cy - 300);
+        await page.mouse.up();
+        await page.waitForTimeout(100);
+        assert.ok(await dealt(), "the lift after a deal undid it");
+        await undeal();
+        // ↑: a deal
+        await page.keyboard.press("ArrowUp");
+        assert.ok(await page.waitForFunction(() => window.__deck.state.deal, null, { timeout: 2000 }).catch(() => null), "↑ didn't deal the card");
+        await undeal();
+        // up at a slant: a deal
+        await fling(cx - 60, cy + 80, 36, -40, 4, 0);
+        assert.ok(await page.waitForFunction(() => window.__deck.state.deal, null, { timeout: 2000 }).catch(() => null), "a flick up at a slant didn't deal the card");
+        await undeal();
+        // a harder flick throws it further
+        const reach = async (dy) => {
+          await fling(cx, cy + 100, 0, dy, 6, 16);
+          await page.waitForFunction(() => window.__deck.state.deal, null, { timeout: 2000 });
+          const d = await dealt();
+          await undeal();
+          return d;
+        };
+        const soft = await reach(-24), hard = await reach(-70);
+        assert.ok(hard.speed > soft.speed * 1.5 && hard.reach > soft.reach * 1.3, `a harder flick didn't throw it further: ${JSON.stringify([soft, hard])}`);
+        console.log(`  ${name}: soft ${soft.speed.toFixed(1)}/s reaches ${soft.reach.toFixed(2)}, hard ${hard.speed.toFixed(1)}/s reaches ${hard.reach.toFixed(2)}`);
+      }
+      // quick, short, up: a deal
+      await fling(cx, cy + 80, 8, -45, 4, 0);
+      if (motion === "reduce") {
+        await page.waitForTimeout(300);
+        assert.equal(await page.evaluate(() => window.__deck.state.deal), null, "dealt with reduced motion");
+        await page.keyboard.press("ArrowUp");
+        await page.waitForTimeout(300);
+        assert.equal(await page.evaluate(() => window.__deck.state.deal), null, "↑ dealt with reduced motion");
+        console.log(`ok ${name}`);
+        await ctx.close();
+        continue;
+      }
+      await page.waitForFunction(() => window.__deck.state.deal, null, { timeout: 2000 });
+      const at = (t) => page.waitForFunction((t) => { const d = window.__deck; return d.state.deal && d.state.t - d.state.deal.t0 > t; }, t, { timeout: 8000, polling: "raf" });
+      // on its way out the camera follows it: it is well away from where
+      // it was thrown, and still in the frame
+      for (const t of [0.25, 0.5]) {
+        await at(t);
+        const fly = await view(), gone = await page.evaluate((p) => window.__deck.P[window.__deck.state.held].distanceTo(new window.__deck.P[0].constructor(...p)), heldAt0);
+        if (shots) await page.screenshot({ path: `${shots}/${name}-${t}.png` });
+        assert.ok(gone > 0.3, `at ${t}s the card hasn't gone far: ${gone}`);
+        assert.ok(Math.abs(fly.cx) < 0.85 && Math.abs(fly.cy) < 0.85, `at ${t}s the camera lost the card: ${JSON.stringify(fly)}`);
+        assert.ok(fly.cam.some((v, k) => Math.abs(v - before.cam[k]) > 0.1), `at ${t}s the camera hasn't moved after it: ${JSON.stringify(fly.cam)}`);
+      }
+      // it lands: on its edge on the floor, standing, then still, the
+      // camera low under its middle, and the view kicks in as it lands
+      const d = await dealt();
+      assert.ok(typeof d.land === "number" && typeof d.floor === "number", `the card never lands: ${JSON.stringify(d)}`);
+      const rest = () => page.evaluate(() => {
+        const d = window.__deck, i = d.state.held, c = d.camera, q = d.Q[i];
+        let lo = 9;
+        for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) lo = Math.min(lo, d.P[i].clone().set((x * d.CW) / 2, (y * d.CH) / 2, 0).multiplyScalar(d.S[i]).applyQuaternion(q).add(d.P[i]).y);
+        return { lo: lo - d.state.deal.floor, ny: d.P[i].clone().set(0, 0, 1).applyQuaternion(q).y, p: d.P[i].toArray(), q: q.toArray(), y: d.P[i].y - d.state.deal.floor, camy: c.position.y - d.state.deal.floor, fov: c.fov };
+      });
+      await at(d.land + 0.05);
+      const kick = await rest();
+      if (shots) await page.screenshot({ path: `${shots}/${name}-land.png` });
+      await at(d.land + 1.1);
+      const r1 = await rest();
+      await at(d.land + 1.5);
+      const r2 = await rest();
+      assert.ok(Math.abs(r1.lo) < 0.01 && Math.abs(r2.lo) < 0.01, `the card isn't on the floor: ${JSON.stringify([r1, r2])}`);
+      assert.ok(Math.abs(r2.ny) < 0.2, `the card doesn't stand: ${JSON.stringify(r2)}`);
+      const turned = 2 * Math.acos(Math.min(1, Math.abs(r1.q.reduce((a, v, k) => a + v * r2.q[k], 0))));
+      assert.ok(r1.p.every((v, k) => Math.abs(v - r2.p[k]) < 1e-4) && turned < 1e-3, `the card hasn't come to rest: ${JSON.stringify([r1, r2])}`);
+      assert.ok(r2.camy > 0 && r2.camy < r2.y, `the camera isn't low: ${JSON.stringify(r2)}`);
+      assert.ok(kick.fov < r1.fov * 0.99, `the view didn't kick in at the landing: ${JSON.stringify([kick.fov, r1.fov])}`);
+      await at(Math.max(3, d.land + 1.6));
+      const shot = await view();
+      if (shots) await page.screenshot({ path: `${shots}/${name}-3.png` });
+      // the shot: large, in the middle, face on, larger than in the hand
+      assert.ok(shot.w > 0.6 && shot.w < 0.95 && shot.h < 0.95, `the card isn't large in the shot: ${JSON.stringify(shot)}`);
+      // larger by area: on a tall screen the shot turns it on its side, so
+      // it is as wide as in the hand and much taller
+      assert.ok(shot.w * shot.h > before.w * before.h * 1.1, `the card is no larger than in the hand: ${JSON.stringify([shot, before])}`);
+      assert.ok(Math.abs(shot.cx) < 0.15 && Math.abs(shot.cy) < 0.2, `the card isn't in the middle of the shot: ${JSON.stringify(shot)}`);
+      assert.ok(shot.face > 0.9, `the card doesn't face the camera: ${shot.face}`);
+      assert.ok(shot.fov < before.fov - 1, `the camera didn't narrow: ${shot.fov}`);
+      assert.equal(await page.$eval(".dk-bar", (b) => getComputedStyle(b).visibility), "hidden");
+      assert.equal(await page.$eval(".dk-acts", (b) => getComputedStyle(b).visibility), "hidden", "the card's buttons are over the shot");
+      // a touch: both come back, the card still in the hand, not turned over
+      await page.mouse.click(cx, cy);
+      await page.waitForFunction(() => window.__deck.state.deal === null, null, { timeout: 2000 });
+      await settle(page);
+      await still();
+      const after = await view();
+      assert.equal(await page.evaluate(() => window.__deck.state.held), held, "the touch put the card down");
+      assert.ok(Math.abs(after.fov - before.fov) < 0.05 && after.cam.every((v, k) => Math.abs(v - before.cam[k]) < 1e-3), `the camera didn't come back: ${JSON.stringify([before, after])}`);
+      assert.ok(Math.abs(after.w - before.w) < 0.02 && after.face > 0.99, `the card isn't back in the hand: ${JSON.stringify([before, after])}`);
+      assert.equal(await page.$eval(".dk-bar", (b) => getComputedStyle(b).visibility), "visible");
+      assert.equal(await page.$eval(".dk-acts", (b) => getComputedStyle(b).visibility), "visible");
+      assert.deepEqual(errors, []);
+      console.log(`ok ${name} (shot ${shot.w.toFixed(2)} wide, hand ${before.w.toFixed(2)})`);
+    } catch (e) {
+      fails++;
+      console.log(`FAIL ${name}: ${e.message}`);
+    }
+    await ctx.close();
+  }
   await browser.close();
 }
 
