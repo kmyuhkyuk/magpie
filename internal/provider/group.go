@@ -1686,6 +1686,9 @@ func membersFound(entries []Entry, find entryOf, all []Group, g Group, off func(
 			if !ok || unpicked(find, p, m) && (also == nil || !also(p, m)) {
 				continue // none serves it, or the user unchecked it (#3911)
 			}
+			if also == nil && makesOnlyIn(entries, find, p, m) != "" {
+				continue // an image or video model: no chat goes to it (Sun QAQ on Discord)
+			}
 			// on one account of its own (EastonXvii on X): the same model
 			// on another account is another member, asked in its own place
 			_, acct := MemberAccount(id)
@@ -2350,7 +2353,7 @@ func SaveGroup(g Group) error {
 	if g.Levels, err = CleanLevels(g.Levels); err != nil {
 		return err
 	}
-	g.MapClassifiers(func(c string) string { return strings.TrimPrefix(strings.TrimSpace(c), "magpie/") })
+	g.MapClassifiers(cleanClassifier)
 	g.Effort = strings.ToLower(strings.TrimSpace(g.Effort))
 	intents := slices.ContainsFunc(g.Rules, func(r Rule) bool { return r.Intent != "" })
 	switch {
@@ -2365,15 +2368,13 @@ func SaveGroup(g Group) error {
 	case !intents && g.Effort == "":
 		g.SetClassifiers(nil) // nothing to ask them
 	}
+	kept := wasClassifiers(f.Groups, g.ID)
 	for _, cl := range g.Classifiers() {
-		if gid, ok := strings.CutPrefix(cl, GroupPrefix); ok {
-			if c, ok := groupOf(groupsIn(providerEntries()), gid); !ok {
-				return fmt.Errorf("magpie has no group %q to classify with", gid)
-			} else if c.Disabled {
-				return fmt.Errorf("%s is switched off: switch it on to classify with it", c.Name)
-			}
-		} else if _, _, ok := Resolve(cl); !ok {
-			return fmt.Errorf("magpie knows no model %q to classify with", cl)
+		if slices.Contains(kept, cl) {
+			continue
+		}
+		if err := classifierWhy(cl); err != nil {
+			return err
 		}
 	}
 	g.ClassifyPrompt = strings.TrimSpace(g.ClassifyPrompt)
@@ -2975,6 +2976,15 @@ func renameGroupPicks(from string, old []string, now string) error {
 		if changed {
 			s.Visible[agent], moved = out, true
 		}
+	}
+	// a group that picks a model's reasoning (ModelEffortBy)
+	if mapEffortDeciders(&s, func(id string) string {
+		if was(id) {
+			return now
+		}
+		return id
+	}) {
+		moved = true
 	}
 	if !moved {
 		return nil

@@ -330,6 +330,44 @@ func libraryRoutes(mux *http.ServeMux, w Windows) {
 		}
 		writeJSON(rw, rep)
 	})
+	// the MCP server check (library.ScanServer): every library server's
+	// summary, or one server's findings by its name. Its settings, and the
+	// code it runs where it is on this computer; nothing is fetched.
+	mux.HandleFunc("GET /api/library/check/servers", func(rw http.ResponseWriter, r *http.Request) {
+		if name := r.URL.Query().Get("name"); name != "" {
+			rep, err := library.ScanServer(name)
+			if err != nil {
+				fail(rw, err)
+				return
+			}
+			writeJSON(rw, rep)
+			return
+		}
+		m, err := library.ScanServers()
+		if err != nil {
+			fail(rw, err)
+			return
+		}
+		writeJSON(rw, m)
+	})
+	// a market server's check before it is added, filled in as adding it
+	// would: its package is read only where a runner keeps it already
+	mux.HandleFunc("POST /api/library/check/market-server", func(rw http.ResponseWriter, r *http.Request) {
+		var in struct {
+			ID     string
+			Values map[string]string
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			fail(rw, err)
+			return
+		}
+		rep, err := library.ScanMarketServer(in.ID, in.Values)
+		if err != nil {
+			fail(rw, err)
+			return
+		}
+		writeJSON(rw, rep)
+	})
 	// the market: what it offers for a search, and each skill's description
 	// once asked for, which skills.sh gives one at a time
 	mux.HandleFunc("GET /api/library/market/servers", func(rw http.ResponseWriter, r *http.Request) {
@@ -764,8 +802,21 @@ func libraryRoutes(mux *http.ServeMux, w Windows) {
 		}
 		writeJSON(rw, biliSettingsView{v, servedModels()})
 	})
+	// distro: in that WSL distro, by billion-context's npm install run there
 	mux.HandleFunc("POST /api/library/bili/install", func(rw http.ResponseWriter, r *http.Request) {
-		v, err := library.InstallBili()
+		var in struct{ Distro string }
+		// {} or no body: this computer; a body that can't be read, nowhere
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
+			http.Error(rw, "bad body", http.StatusBadRequest)
+			return
+		}
+		var v *library.BiliView
+		var err error
+		if in.Distro != "" {
+			v, err = library.InstallBiliIn(in.Distro)
+		} else {
+			v, err = library.InstallBili()
+		}
 		if err != nil {
 			fail(rw, err)
 			return
@@ -927,12 +978,21 @@ func libraryRoutes(mux *http.ServeMux, w Windows) {
 		var in struct {
 			Names []string
 			Fresh bool
+			// Look reads the agents' sign-ins in the keychain too: a
+			// click's, which macOS may ask the user about first
+			Look bool
 		}
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			fail(rw, err)
 			return
 		}
-		m, err := library.CheckServers(r.Context(), in.Names, in.Fresh)
+		var m map[string]library.ServerHealth
+		var err error
+		if in.Look && len(in.Names) > 0 {
+			m, err = library.CheckServersLooking(r.Context(), in.Names)
+		} else {
+			m, err = library.CheckServers(r.Context(), in.Names, in.Fresh)
+		}
 		if err != nil {
 			fail(rw, err)
 			return
