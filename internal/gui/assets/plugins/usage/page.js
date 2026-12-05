@@ -218,7 +218,7 @@ async function loadUsage(asked, range) {
   // each provider's own periods
   if (!asked && !(range && quotas)) loadQuotas();
   const p = period, k = usageKey(), read = ++usageRead;
-  const next = await api("usage?period=" + encodeURIComponent(p) + usageZoneQ());
+  const next = await readOnce("usage?period=" + encodeURIComponent(p) + usageZoneQ());
   if (read !== usageRead || view !== "usage" || usageTab !== "usage" || period !== p) return;
   usage = next; usageFor = k;
   renderUsage();
@@ -1203,6 +1203,8 @@ function renderUsage() {
   const stats = $("#stats");
   stats.replaceChildren();
   const empty = !u.calls;
+  // an empty period says the same itself, beside why it is empty
+  $("#usageScope").hidden = empty;
   $("#chart").hidden = empty;
   for (const id of ["usageAgents", "usageModels"]) $("#" + id).hidden = empty;
   if (empty) $("#usageAgentsHid").hidden = true;
@@ -1290,7 +1292,9 @@ function renderUsage() {
     r.dataset.id = g.id || "";
     r.append(icon(g.icon || "generic"));
     const who = el("div", "who");
-    who.append(el("div", "name" + (g.name ? "" : " faint"), g.name || t("account not recorded")));
+    // a gateway key's name is the user's own label (own-name), not an
+    // account Hide accounts hides
+    who.append(el("div", "name" + (g.name ? id === "usageKeys" ? " own-name" : "" : " faint"), g.name || t("account not recorded")));
     const sub = [];
     if (g.sub) sub.push(g.sub);
     sub.push(t(g.calls === 1 ? "{n} call" : "{n} calls", { n: g.calls }));
@@ -2452,6 +2456,17 @@ function renderLedgerLoading() {
   }
 }
 
+// callerLine: a request's agent (as at says it), then its gateway key's
+// name in a span of its own: the name is the user's own label (own-name),
+// so Hide accounts doesn't hide it as an account of the same text
+// (0xBCD18E on X)
+function callerLine(r, at) {
+  const s = el("span", "", r.via ? t("{agent} · via {host}", { agent: at, host: r.via }) : at);
+  const key = r.callerKeyLabel || r.callerKeyName;
+  if (key) s.append(s.textContent ? " · " : "", el("span", "own-name", key));
+  return s;
+}
+
 function ledTime(when) {
   const d = new Date(when), now = new Date();
   const opts = { hour: "2-digit", minute: "2-digit", second: "2-digit", ...hourClock() };
@@ -2625,7 +2640,7 @@ function ledDetail(r) {
     const name = r.agentName || r.agent;
     const at = r.computerName ? t("{agent} · on {computer}", { agent: name, computer: r.computerName }) : name;
     const who = el("span", "who");
-    who.append(icon(r.icon || "generic"), el("span", "", [r.via ? t("{agent} · via {host}", { agent: at, host: r.via }) : at, r.callerKeyLabel || r.callerKeyName].filter(Boolean).join(" · ")));
+    who.append(icon(r.icon || "generic"), callerLine(r, at));
     add("Agent", who);
   }
   // where it came from: kept by the gateway since this version; a row from
@@ -4360,7 +4375,7 @@ function renderLedger() {
     const name = r.agentName || r.agent;
     // one made on another computer, whose usage sync brought (#542)
     const at = r.computerName ? t("{agent} · on {computer}", { agent: name, computer: r.computerName }) : name;
-    who.append(icon(r.icon || "generic"), el("span", "", [r.via ? t("{agent} · via {host}", { agent: at, host: r.via }) : at, r.callerKeyLabel || r.callerKeyName].filter(Boolean).join(" · ")));
+    who.append(icon(r.icon || "generic"), callerLine(r, at));
     // a request magpie made by itself, apart from the agents' own (#1839);
     // one that tested the provider (the editor's Test, Detect APIs, a model
     // list) is counted nowhere, and says so (neiko on Discord)
@@ -4802,7 +4817,32 @@ let sessTopOpen = ""; // the top session opened to its details
 let sessListOpen = ""; // with the Sessions page switched off, the listed session opened here to its details (#2311)
 const sessFull = new Map(); // a top session's key → the session read whole, or "…" while it is read
 
+// What the Overview counts, said where its figures begin, with a way to
+// the calls it leaves out: the three tabs count differently by design, and
+// a reader comparing them took it for a bug (Langanpaibian on X)
+function renderUsageScope() {
+  const [pre, post] = t("Calls through magpie, and those reported by apps. Agents' own calls are under {link}. Local rejections are excluded from totals.").split("{link}");
+  const go = el("button", "link", t("Requests") + " › " + t("not through magpie"));
+  go.type = "button";
+  go.onclick = openNotThrough;
+  $("#usageScope").replaceChildren(pre, go, post || "");
+}
+// the Requests not through magpie over the same period, the filter lent
+// so it goes once the Requests are left, as a click in their chart's does
+function openNotThrough() {
+  if (ledRoute) ledRouteOff();
+  ledReq = null;
+  ledOffset = 0;
+  ledVia = "direct";
+  ledLent.add("via");
+  usageTab = "requests";
+  ledger = null;
+  $("#usageCost").replaceChildren();
+  loadUsage().catch((e) => status(e.message, "err"));
+}
+
 function renderUsageTab() {
+  renderUsageScope();
   const seg = $("#usageTab");
   seg.replaceChildren();
   for (const [id, name] of USAGE_TABS) {
@@ -4836,14 +4876,29 @@ const sessDays = () => SESS_RANGES.find(([id]) => id === sessRange)[2];
 // two answers are the same: with the tags api read them under (readTags in
 // app.js), only when they are one object
 const sameRead = (a, b) => a === b || !(readTags.has(a) && readTags.has(b)) && JSON.stringify(a) === JSON.stringify(b);
-async function loadSessions() {
+// loadSessions reads the Sessions afresh. A first read under way for the
+// same range and filters is joined, not asked again: the page's open and
+// the window's first refresh each began one, five long reads and two
+// watches of the indexing beside the page's other calls, and a browser
+// sends six at a time to one address, so the watch's next look waited
+// behind them and its hero sat on its last figures (yyhhyyyyyy on X)
+let sessFirstRead = null;
+function loadSessions() {
+  if (sessions && sessStats) return readSessions();
+  const key = sessRange + "?" + sessOverQ();
+  if (sessFirstRead?.key === key) return sessFirstRead.read;
+  const read = readSessions().finally(() => { if (sessFirstRead?.read === read) sessFirstRead = null; });
+  sessFirstRead = { key, read };
+  return read;
+}
+async function readSessions() {
   const first = !sessions || !sessStats;
   if (first) renderSessionsLoading();
   const range = sessRange, q = sessOverQ();
   const stop = first ? sessWatchIndex() : () => {};
   let s, st, o;
   try {
-    [s, st, o] = await Promise.all([api("sessions"), api("sessions/stats?days=" + sessDays()), sessOverview(q)]);
+    [s, st, o] = await Promise.all([readOnce("sessions"), readOnce("sessions/stats?days=" + sessDays()), sessOverview(q)]);
   } finally { stop(); }
   if (range !== sessRange) return; // another range was picked meanwhile; its load draws
   const fresh = q === sessOverQ(); // no filter changed meanwhile
@@ -4856,18 +4911,23 @@ async function loadSessions() {
   if (view === "usage" && usageTab === "sessions") renderSessions();
 }
 
-// sessOverview reads a query's overview, once while a read of it is under
-// way: the page's reload, a filter's and a range's each asked for their
-// own, and over a long history each read is a long one (#2278)
-const sessOverReads = new Map();
-function sessOverview(q) {
-  let read = sessOverReads.get(q);
+// readOnce reads path, once while a read of it is under way: each asker
+// gets that read's answer. Over a long history each read is a long one,
+// and every one held another of the six calls a browser sends to one
+// address at a time.
+const pageReads = new Map();
+function readOnce(path) {
+  let read = pageReads.get(path);
   if (!read) {
-    read = api("sessions/overview?" + q).finally(() => sessOverReads.delete(q));
-    sessOverReads.set(q, read);
+    read = api(path).finally(() => pageReads.delete(path));
+    pageReads.set(path, read);
   }
   return read;
 }
+// sessOverview reads a query's overview, once while a read of it is under
+// way: the page's reload, a filter's and a range's each asked for their
+// own (#2278)
+const sessOverview = (q) => readOnce("sessions/overview?" + q);
 
 // the overview's query: the range and the filters
 const sessOverQ = () => new URLSearchParams({ days: sessDays(), agent: sessAgent === "all" ? "" : sessAgent, model: sessModel, cwd: sessFolder }).toString();
@@ -5372,8 +5432,9 @@ function renderSessions() {
   // matches one session says "1 session", not "1 of 2600", which read as if
   // the rest were behind a "Show more" that isn't there (yetone, #1019).
   // Nothing left to draw, the note is just the list's length, in words a
-  // reader uses: one session is a session, not "1 sessions".
-  const parts = [t("Totals count native sessions and gateway requests with a session ID")];
+  // reader uses: one session is a session, not "1 sessions". What the
+  // totals count is said over them (#sessScope), as each tab says its own.
+  const parts = [];
   if (sessDrawn !== null) {
     parts.push(sessDrawn < sessTotal
       ? t("showing {drawn} of {n}", { drawn: sessDrawn, n: sessTotal })
@@ -6194,6 +6255,10 @@ function refreshUsage(now = false) {
       pinNow();
       if (usageTab === "sessions") {
         if (sessions && (want || performance.now() - sessionsAt > 15e3)) { sessionsAt = performance.now(); await loadSessions(); }
+        // a first read that failed is read again, by the timer or the
+        // reload: nothing else asked again, and the page stayed on its
+        // skeleton until it was opened anew
+        else if (!sessions || !sessStats) await loadSessions();
       } else if (usageTab === "requests") {
         // the newest page takes the requests as they come; an older one stays put
         if (ledger && (want || !ledOffset)) await loadLedger(true);
@@ -6207,7 +6272,7 @@ function refreshUsage(now = false) {
         else if (usage && performance.now() - quotasAsked > 60e3) { quotasAsked = performance.now(); loadQuotas(); }
         if (usage) {
           const p = period, k = usageKey(), read = ++usageRead;
-          const u = await api("usage?period=" + encodeURIComponent(p) + usageZoneQ());
+          const u = await readOnce("usage?period=" + encodeURIComponent(p) + usageZoneQ());
           if (read === usageRead && view === "usage" && usageTab === "usage" && p === period) {
             usageFor = k;
             if (JSON.stringify(u) !== JSON.stringify(usage)) { usage = u; renderUsage(); }

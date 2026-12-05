@@ -1111,6 +1111,8 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 		bg.Go("provider.KeepQoderCheckedIn", func() { provider.KeepQoderCheckedIn(ctx) })
 		// and the accounts of the plugins that check in themselves
 		bg.Go("provider.KeepPluginsCheckedIn", func() { provider.KeepPluginsCheckedIn(ctx) })
+		// and the relays' accounts whose daily check-in the user turned on
+		bg.Go("provider.KeepRelaysCheckedIn", func() { provider.KeepRelaysCheckedIn(ctx) })
 		// and counts the calls those plugins' accounts made outside magpie
 		// (Cursor's editor and cursor-agent) on the Usage page
 		bg.Go("usage.KeepOutsideCallsRead", func() { usage.KeepOutsideCallsRead(ctx) })
@@ -1452,8 +1454,9 @@ func (s *Server) routes() *routeMux {
 	mux.HandleFunc("GET "+CodexCatalogPath, s.codexCatalog)
 	mux.HandleFunc("GET /v1beta/models", s.geminiModels)
 	mux.HandleFunc("POST /v1beta/models/{call...}", s.gemini)
+	mux.HandleFunc("POST "+interactionsPath, s.interactions)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		writeError(w, provider.Chat, http.StatusNotFound, "magpie serves /v1/chat/completions, /v1/responses, /v1/messages, /v1/systemone, /v1/images/generations, /v1/images/edits, /v1/videos, /v1/embeddings, /v1/rerank, /v1/decisions, /v1/audio/transcriptions, /v1/audio/translations, /v1/audio/speech, /v1/realtime (WebSocket) and /v1beta/models/*")
+		writeError(w, provider.Chat, http.StatusNotFound, "magpie serves /v1/chat/completions, /v1/responses, /v1/messages, /v1/systemone, /v1/images/generations, /v1/images/edits, /v1/videos, /v1/embeddings, /v1/rerank, /v1/decisions, /v1/audio/transcriptions, /v1/audio/translations, /v1/audio/speech, /v1/realtime (WebSocket), /v1beta/models/* and /v1beta/interactions")
 	})
 	return mux
 }
@@ -1482,7 +1485,7 @@ var catalogSize stamped[struct{}, int]
 
 func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"name": "magpie", "version": Version, "models": catalogSize.get(struct{}{}, func() int { return len(provider.Catalog()) }), "window": Window,
-		"apis": []string{"/v1/chat/completions", "/v1/responses", "/v1/messages", "/v1/systemone", "/v1beta/models/{model}:generateContent", "/v1/images/generations", "/v1/images/edits", "/v1/videos", NativePath + "{provider}/{path}", "/v1/embeddings", "/v1/rerank", "/v1/decisions", "/v1/audio/transcriptions", "/v1/audio/translations", "/v1/audio/speech", "/v1/realtime", "/v1/magpie/quotas", "/v1/magpie/quotas/history", AccountsPath, "/v1/magpie/usage", "/v1/magpie/usage/requests", "/v1/magpie/route", StatuslinePath, "/v1/magpie/trace", OwnMCPPath, SearchMCPPath, VisionMCPPath, MemoryMCPPath, SessionsMCPPath, SettingsMCPPath, ArtifactsMCPPath, ImageMCPPath, BrowserMCPPath, ToolsMCPPath, HubMCPAll, HubMCPPath + "{agent}"}}
+		"apis": []string{"/v1/chat/completions", "/v1/responses", "/v1/messages", "/v1/systemone", "/v1beta/models/{model}:generateContent", interactionsPath, "/v1/images/generations", "/v1/images/edits", "/v1/videos", NativePath + "{provider}/{path}", "/v1/embeddings", "/v1/rerank", "/v1/decisions", "/v1/audio/transcriptions", "/v1/audio/translations", "/v1/audio/speech", "/v1/realtime", "/v1/magpie/quotas", "/v1/magpie/quotas/history", AccountsPath, "/v1/magpie/usage", "/v1/magpie/usage/requests", "/v1/magpie/route", StatuslinePath, "/v1/magpie/trace", OwnMCPPath, SearchMCPPath, VisionMCPPath, MemoryMCPPath, SessionsMCPPath, SettingsMCPPath, ArtifactsMCPPath, ImageMCPPath, BrowserMCPPath, ToolsMCPPath, HubMCPAll, HubMCPPath + "{agent}"}}
 	// whether this is the magpie that asked (selfproof.go): told to anyone,
 	// as it proves nothing to one without the secret
 	if n := r.URL.Query().Get(SelfParam); n != "" && len(n) <= 128 {
@@ -2067,6 +2070,11 @@ func drawerObjects(r *http.Request) []map[string]any {
 				ends = append(ends, "image-edit")
 			}
 			o["supported_endpoint_types"] = ends
+			// one Automatic never draws with here (a WorkBuddy plan's,
+			// each image its credits), so another magpie's doesn't either
+			if drawsWorkBuddy(p) || m.PickedOnly {
+				o["magpie_picked_only"] = true
+			}
 			out = append(out, o)
 		}
 	}
@@ -2091,12 +2099,17 @@ func videomakerObjects(r *http.Request) []map[string]any {
 				continue
 			}
 			name, label := named(p.ID+"/"+m.ID, cmp.Or(m.Name, m.ID), p.Name)
-			out = append(out, map[string]any{"id": p.ID + "/" + m.ID, "object": "model", "type": "model", "kind": "video", "created": 0,
+			o := map[string]any{"id": p.ID + "/" + m.ID, "object": "model", "type": "model", "kind": "video", "created": 0,
 				"owned_by": p.ID, "display_name": name, "magpie_label": label,
 				"output_modalities":        []string{"video"},
 				"modalities":               map[string]any{"input": []string{"text", "image"}, "output": []string{"video"}},
 				"supported_endpoint_types": []string{"openai-video"},
-				"magpie_via":               catalog.ViaHere(m.Via)})
+				"magpie_via":               catalog.ViaHere(m.Via)}
+			// as drawerObjects' rows say it
+			if filmsWorkBuddy(p) || m.PickedOnly {
+				o["magpie_picked_only"] = true
+			}
+			out = append(out, o)
 		}
 	}
 	return out
@@ -2348,9 +2361,13 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 			discovers, who := !magpie && claudeCodeDiscovers(r), access.Caller(r.Context())
 			// with Model IDs as names for the caller (its own mode, or
 			// every agent's), display_name is the id its label is, as
-			// magpie's own window names the model (#8645, imty42). Not
-			// for another magpie: its user's switch names the models there
-			idNames := !magpie && provider.SuffixModeFor(agent) == provider.SuffixID
+			// magpie's own window names the model (#8645, imty42); with
+			// the provider before the names, that label, so a client's
+			// picker sorting by name keeps each provider's together
+			// (Sinian__ on X). Not for another magpie: its user's switch
+			// names the models there
+			mode := provider.SuffixModeFor(agent)
+			labelled := !magpie && (mode == provider.SuffixID || mode == provider.SuffixFirst)
 			// Cursor's runtime picks each model's API and limits from
 			// these fields (cursorLocalModel), Grok Build's agent host
 			// on its own key too (#8838)
@@ -2382,6 +2399,12 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 					// magpies, for one that names its models by it
 					// (provider.UpstreamNames, lcc580 on X)
 					m["magpie_by"] = e.ServedBy()
+					// the logo of the server on the user's computer that
+					// runs it (Ollama's), so that magpie draws its models
+					// apart from this one's others (maohy915 on X)
+					if lg := e.LocalServer(); lg != "" {
+						m["magpie_local"] = lg
+					}
 					// the API it is best asked on here, which
 					// native_endpoints' order doesn't say: that magpie's
 					// agents are wired to it (OoopsHh on X)
@@ -2416,7 +2439,7 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 				// providers' DeepSeek read the same there (T_t__biu on X);
 				// and for Claude Code's discovery, whose /model names a row
 				// by display_name alone
-				if agent == "cindy" || agent == "dim" || discovers || idNames {
+				if agent == "cindy" || agent == "dim" || discovers || labelled {
 					m["display_name"] = labels[i]
 				}
 				if agent == "cursor-local" || cursorRuntime {
@@ -2774,7 +2797,9 @@ func (s *Server) countOn(w http.ResponseWriter, r *http.Request, p provider.Prov
 		counted := xaiBody(c.p, provider.Anthropic, rewriteModel(body, provider.UpstreamNameAsIn(wires(), c.p.ID, model, c.p.SentIDAt(model, sentEffortIf(c.p, model, provider.Anthropic, body)))))
 		// its calls' ids as the turn's go (call_id_marks.go)
 		counted = ownCallIDsOut(c.p, provider.Anthropic, counted)
-		res, err := s.forward(r.Context(), c.p, provider.Anthropic, model, "/v1/messages/count_tokens", counted, r.Header)
+		// asked in Messages as it came, with the agent's own Accept
+		// (accept_as_sent.go, #8954)
+		res, err := s.forward(withAgentAccept(r.Context()), c.p, provider.Anthropic, model, "/v1/messages/count_tokens", counted, r.Header)
 		if tooMany := (*errRPM)(nil); errors.As(err, &tooMany) {
 			break // its minute filled since: nobody rests, the estimate answers
 		}
@@ -2851,6 +2876,9 @@ func (s *Server) handle(from provider.Protocol) http.HandlerFunc {
 		if !ok {
 			return
 		}
+		// the request as the agent sent it, for a plugin that wants it so
+		// (plugin_as_sent.go), before anything below changes it
+		asSent := keepAsSent(from, body)
 		var err error
 		var model string
 		body, model, err = requestModel(body)
@@ -2972,7 +3000,9 @@ func (s *Server) handle(from provider.Protocol) http.HandlerFunc {
 				}
 			}
 		}
-		s.serveAgent(w, r, from, body)
+		// kept from here: a title, a compaction or another ask magpie
+		// answers above isn't the agent's request
+		s.serveAgent(w, withAsSent(r, asSent), from, body)
 	}
 }
 
@@ -3072,6 +3102,9 @@ func estimate(req *Request) int {
 // serve routes one parsed-enough request to its provider.
 func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Protocol, body []byte) {
 	start := time.Now()
+	// the agent's request as it came, for the first serve alone: magpie's
+	// own asks in its name go as magpie makes them (plugin_as_sent.go)
+	r = takeAsSent(r)
 	// magpie's own ask made while serving an agent's request — a search,
 	// an image description, a classifier asked through chat — is held to
 	// the accounts magpie's own requests are set to, not the agent's
@@ -3514,6 +3547,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			} else {
 				capture.ResponseWriter, body, unmask, maskedHits = rw, b, done, hits
 				r = withMaskedAs(r, ownMaskedAs(r.Context()))
+				if hits.n > 0 {
+					// masked: never the agent's words as they came
+					r = dropAsSent(r)
+				}
 			}
 		}
 	}
@@ -7257,6 +7294,12 @@ func (s *Server) attempt(w http.ResponseWriter, r *http.Request, from provider.P
 	if (keep || sealed) && relayable {
 		relay, ownAPI = true, false
 	}
+	// a plugin that wants the agent's request as it came is sent it
+	// whatever magpie would have changed for it above: a search, an
+	// advisor, a stream asked for (plugin_as_sent.go)
+	if !relay && asSentFor(r.Context(), p, from) != nil && slices.Contains(s.usable(p, model), from) {
+		relay, ownAPI = true, false
+	}
 	if relay {
 		call.To = from
 		// a web search magpie ran for the model, replayed to a provider
@@ -7402,6 +7445,17 @@ func (s *Server) forward(ctx context.Context, p provider.Provider, to provider.P
 	// the key's slot here (key_slots.go); taken already, it goes on
 	if _, err := keySlot(ctx); err != nil {
 		return nil, err
+	}
+	if sendingAsSent(ctx) {
+		// as the agent sent it, nothing refitted (plugin_as_sent.go)
+		res, err = s.forwardAsSent(ctx, p, to, path, body, in)
+		if err != nil {
+			if q, ok := provider.SeekMoved(ctx, p, err); ok {
+				p = q
+				res, err = s.forwardAsSent(ctx, p, to, path, body, in)
+			}
+		}
+		return res, err
 	}
 	if p.ImageFilesAt(to) {
 		// which images a try named by file (deepseek_files.go)
@@ -7711,6 +7765,10 @@ func (s *Server) forwardOnce(ctx context.Context, p provider.Provider, to provid
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	if whole {
 		req.Header.Set("Accept", "application/json")
+	} else {
+		// the agent's own, on a body relayed in its own API
+		// (accept_as_sent.go, #8954)
+		agentAccept(ctx, in, req.Header)
 	}
 	// the agent's own where the provider passes it on, else magpie's
 	// (#1851); a signed-in account's signing, a client the vendor serves
@@ -8150,6 +8208,11 @@ func biliProxied(path string) bool {
 // written, when the provider serves the model on another of its endpoints
 // but not this one.
 func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.Provider, proto provider.Protocol, model string, body []byte, u *Usage) (status int, msg string, done bool) {
+	if a := asSentFor(r.Context(), p, proto); a != nil {
+		// a plugin that wants the agent's request as it came
+		// (plugin_as_sent.go)
+		return s.relayAsSent(w, r, p, proto, model, a, u)
+	}
 	// the headers the user gave the model, on p's requests for it
 	r = r.WithContext(provider.WithModel(r.Context(), p.ID, model))
 	// the reply limit the client named, read before the body is rewritten:
@@ -8209,6 +8272,11 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 			body = withCompactionTrigger(body)
 		}
 		body = withFields(body, map[string]any{"stream": true})
+	}
+	if !wholeMessages && gather == nil {
+		// the reply the agent asked, so its own Accept goes with it
+		// (accept_as_sent.go, #8954)
+		r = r.WithContext(withAgentAccept(r.Context()))
 	}
 	searchFn := false            // Codex's tool search sent as a function
 	searchAsSent := false        // a client's tool search sent as it came (searchesAsSent)
