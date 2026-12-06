@@ -15544,7 +15544,9 @@ function scrollCloses(box, e) {
   return !e.target.matches?.(".view,.msheet>*") || readerTurn() && purposeUntil !== guardUntil;
 }
 // openProtoMenu picks one of opts, or several when value is a list (ticked
-// in turn, menu kept open; live: choose after each tick).
+// in turn, menu kept open; live: choose after each tick). Several with an
+// item of go: true are chosen by that item alone, a click elsewhere
+// choosing nothing (the Library's Bring in, its agents ticked first).
 // placeMenu puts an app menu under its anchor, or over it, or where there
 // is more room, scrolling inside itself (#1437)
 function placeMenu(box, anchor, align = "left", dx = 0, at) {
@@ -15576,7 +15578,7 @@ function menuOpener(b) {
 }
 function openProtoMenu(anchor, opts, value, choose, head = "Protocol this key speaks", cls = "", align = "left", live = false, search = "") {
   closeProtoMenu();
-  const multi = Array.isArray(value);
+  const multi = Array.isArray(value), go = multi && opts.some((o) => o.go);
   let picked = multi ? [...value] : null;
   // an item with its own ticked (true or false) is a setting beside the pick
   // a group heading (o.group, its values) is ticked when all of them are
@@ -15600,17 +15602,17 @@ function openProtoMenu(anchor, opts, value, choose, head = "Protocol this key sp
     b.firstChild.replaceChildren(...(isOn(o.v, o) ? [svg(CHECK, 12, 1.9)] : []));
   };
   const items = opts.map((o) => {
-    const b = el("button", "pm-item" + (o.group ? " pm-group" : ""));
+    const b = el("button", "pm-item" + (o.group ? " pm-group" : o.go ? " pm-go" : ""));
     b.type = "button";
     if (o.title) b.title = o.title;
-    b.setAttribute("role", o.group || multi && o.v && o.v !== "\x00" || typeof o.ticked === "boolean" ? "menuitemcheckbox" : "menuitemradio");
+    b.setAttribute("role", o.go ? "menuitem" : o.group || multi && o.v && o.v !== "\x00" || typeof o.ticked === "boolean" ? "menuitemcheckbox" : "menuitemradio");
     const words = el("span", "pm-words");
     words.append(el("span", "pm-name", o.literalName ? o.name : t(o.name)), el("span", "pm-note", t(o.note)));
     b.append(el("span", "pm-tick"), words);
     tick(b, o);
     b.onclick = (e) => {
       e.stopPropagation();
-      if (!multi) { closeProtoMenu(); choose(o.v, e); return; }
+      if (!multi || o.go) { closeProtoMenu(); choose(o.go ? opts.map((o) => o.v).filter((v) => picked.includes(v)) : o.v, e); return; }
       if (o.group) {
         picked = isOn(o.v, o) ? picked.filter((v) => !o.group.includes(v)) : [...new Set([...picked, ...o.group])];
         items.forEach((it, i) => tick(it, opts[i]));
@@ -15659,7 +15661,7 @@ function openProtoMenu(anchor, opts, value, choose, head = "Protocol this key sp
       shown[e.key === "Home" ? 0 : shown.length - 1]?.focus();
     }
   };
-  holdMenu(box, anchor, keys, scroll, multi && !live ? () => {
+  holdMenu(box, anchor, keys, scroll, multi && !live && !go ? () => {
     if (picked.length === value.length && picked.every((v) => value.includes(v))) return;
     choose(opts.map((o) => o.v).filter((v) => picked.includes(v)));
   } : null);
@@ -16247,20 +16249,6 @@ function fmtCost(t, prov) {
   return sign + s + (t.unpriced ? "+" : "");
 }
 const tokensOf = (t) => t.input + t.output;
-
-// magpie's own requests (#1839): the ones it made by itself, not an agent —
-// a routing group's classifier, a web search, an image description — which
-// go to the same keys and accounts as the agents' and count against them,
-// told apart wherever usage is shown: a mark on magpie's rows, and how many
-// of a model's, a key's or an account's calls were its own
-function ownWhy() {
-  return t("Requests magpie made by itself, not an agent: a routing group's classifier, a web search or an image description. They count against the key or account like any other request.");
-}
-function ownBadge() {
-  const b = el("span", "own-badge", t("magpie's own"));
-  b.title = ownWhy();
-  return b;
-}
 
 // lazy: drawn only if what the panel shows changed (#3192)
 function renderQuotas(lazy) {
@@ -17911,10 +17899,12 @@ function asOfText(q, short = false) {
     ? text + " · " + t("A cached window has expired; current allowance is unknown") : text;
 }
 
-// shortWindow: "5 hours" as 5h, "7 days" as 7d; any other name as it is.
+// shortWindow: "5 hours" as 5h, "7 days" as 7d, a model's own week
+// "7 days · Opus" as 7d · Opus (Yi_timeL on X: a row beside a "7d" one
+// said "7 天 · Opus"); any other name as it is.
 function shortWindow(name) {
-  const m = /^(\d+)\s*(minute|hour|day|week|month)s?$/i.exec(name || "");
-  return m ? m[1] + { minute: "m", hour: "h", day: "d", week: "w", month: "mo" }[m[2].toLowerCase()] : winWord(name);
+  const m = /^(\d+)\s*(minute|hour|day|week|month)s?(\s*·\s*\S.*)?$/i.exec(name || "");
+  return m ? m[1] + { minute: "m", hour: "h", day: "d", week: "w", month: "mo" }[m[2].toLowerCase()] + (m[3] ? " · " + m[3].replace(/^\s*·\s*/, "") : "") : winWord(name);
 }
 
 // panelWho names a card's account; a name the user gave it is their own
@@ -19304,6 +19294,8 @@ function drawLedColumns(box, l, split, metric, compact, chooseDay, focusDay) {
   g.onpointerleave = () => { hot.style.display = "none"; tip.hidden = true; };
   // the ranking asks for one thing to stand out
   box.emphasize = (key) => {
+    // one folded into Other has no colour of its own: Other stands out
+    if (key != null && !segs.some((r) => r.dataset.k === key)) key = "\0other";
     for (const r of segs) {
       const dimDay = l.day && r.dataset.day !== l.day;
       const color = dimDay ? "var(--faint)" : r.dataset.color;
@@ -19320,12 +19312,16 @@ function drawLedColumns(box, l, split, metric, compact, chooseDay, focusDay) {
 // each with its share, its other figures, and a click that lists only its
 // requests (a provider or an agent), or those of its model. picked is the
 // one the filter has picked, if any; the ones past the chart's colours are
-// left out of it and said in a line.
+// folded into one Other row, which opens to show each of them (connor_yang
+// on Discord), and stays open through a redraw of the same split.
 function drawLedRank(box, l, split, metric, picked, choose, compact) {
   // a redraw (a pick, a refresh) leaves the ranking scrolled where it was
   const kept = box.scrollTop;
   box.replaceChildren();
   const { top, rest, list } = ledCategories(l, split, metric);
+  // Other open on this split stays open; another split's is forgotten
+  const wasOpen = box.otherOpen === split;
+  box.otherOpen = "";
   if (l.chartBy || ledMean(metric)) {
     const colors = ledCategories(l.chartBy ? { by: l.chartBy } : l, split, metric, true).top;
     for (const x of top) x.color = colors.find((c) => c.id === x.id)?.color || "var(--faint)";
@@ -19333,8 +19329,8 @@ function drawLedRank(box, l, split, metric, picked, choose, compact) {
   if (!list.length) return;
   const sum = list.reduce((a, x) => a + ledValue(metric, x), 0) || 1;
   const leader = Math.max(1, ledRankValue(metric, top[0]));
-  const one = (x, color, plain) => {
-    const b = el("button", "rk" + (plain ? " plain" : "") + (picked && picked === x.id ? " on" : ""));
+  const one = (x, color, click = () => choose(x)) => {
+    const b = el("button", "rk" + (picked && picked === x.id ? " on" : ""));
     b.type = "button";
     const v = ledRankValue(metric, x), gs = ledGroupSpeed(x);
     const l1 = el("div", "rk-a");
@@ -19377,7 +19373,7 @@ function drawLedRank(box, l, split, metric, picked, choose, compact) {
     // of those, the replies magpie ended stuck in a loop (#1858)
     if (x.loops) l2.append(" · ", Object.assign(el("span", "rk-bad rk-loop"), { textContent: t("{n} looped", { n: ledNum(x.loops) }), title: t("Replies magpie ended because the model kept repeating itself") }));
     b.append(l1, bar, l2);
-    if (!plain) b.onclick = () => choose(x);
+    b.onclick = click;
     b.onpointerenter = () => box.chart?.emphasize?.(x.id);
     b.onpointerleave = () => box.chart?.emphasize?.(null);
     return b;
@@ -19390,7 +19386,21 @@ function drawLedRank(box, l, split, metric, picked, choose, compact) {
       if (x.rates) acc.rates = ledRatesPlus(acc.rates, x.rates);
       return acc;
     }, { id: "\0other", name: t("Other ({n})", { n: rest.length }) });
-    box.append(one(tot, "var(--faint)", true));
+    let kids = [];
+    const o = one(tot, "var(--faint)", () => fold(!kids.length)), nm = o.querySelector(".rk-nm");
+    const fold = (on) => {
+      box.otherOpen = on ? split : "";
+      o.setAttribute("aria-expanded", on);
+      kids.forEach((k) => k.remove());
+      kids = on ? rest.map((x) => one(x, "var(--faint)")) : [];
+      o.after(...kids);
+      ledRankEdges(box);
+    };
+    o.classList.add("rk-other");
+    nm.append(el("span", "chev", svg(CHEV_R, 10, 1.7)));
+    o.title = nm.title = rest.slice(0, 10).map((x) => t(x.name || x.id)).concat(rest.length > 10 ? "…" : []).join("\n");
+    box.append(o);
+    fold(wasOpen);
   }
   box.scrollTop = kept;
   box.onscroll = () => ledRankEdges(box);

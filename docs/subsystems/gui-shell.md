@@ -610,6 +610,19 @@ remote whose read failed, or whose card of the row's family failed there
 with the reason on hover, never a figure and never nothing; a remote that
 holds this computer's key tells why the same way (`errRemoteHeld`). See `routing-remote-windows.test.cjs`.
 
+Every row on the page names a window by its short name in its line, the
+whole name only on hover: `winShort` in `client.js` (5h, 7d, "7d · Opus"
+for a model's own week through app.js's `shortWindow`, a pool's "Gemini ·
+5h", a quota group's name as the user wrote it). A weighed row's figure
+("7d 45% used"), the windows line under its bar, a fold's figure, an
+account routing didn't weigh, a remote's member (`remoteWinsOf`) and the
+Accounts list's carded line and windows line (`winLine`'s `line`) all use
+it; `winsOf`'s whole names (`text`) are for tooltips (Yi_timeL on X: in
+one group, a remote's Claude members said "7d" and its ChatGPT ones "7
+天"; `routing-window-names.test.cjs`). A window entry in the Accounts list
+carries its whole name as `tip`; `title` is kept for why a remote's read
+failed, which keeps the row in sight (`remoteBad`).
+
 The refresh beside the Accounts and keys heading (`#rtReadAllowances`,
 #1834) reads them again by hand: `loadQuotas("all")`, the asked read the
 Usage page's Refresh now makes. It turns while the read is on its way,
@@ -738,7 +751,11 @@ as new quotas are, no group's editor is open and no field of the section
 is in use: an answer that comes in then waits for the next draw, so
 nothing moves under the field being typed in. The tray panel draws no
 cards and never asks. `savingLine` draws nothing for a group with no priced call or less
-than a cent saved. It reads nothing but the usage ledger, so it adds
+than a cent saved. The line is put away with the page's savings panel:
+its Hide (`noSavingsPanel`) or Settings › General's Routing savings Off
+(`noSavings`) hides every group's line too (routing.css, at once), and
+`askSavings` doesn't ask while either is set (`savingsAway`), asking
+again as soon as the root's mark is cleared (chen, 12-06: "没必要"). It reads nothing but the usage ledger, so it adds
 nothing to a request. See `group_savings_test.go` and
 `routing-group-savings.test.cjs`.
 
@@ -758,7 +775,10 @@ left, used, and their trend at a glance):
   by its Credits, 2.7M left, while every card's Weekly was used up,
   and OpenCode by its Month while its 7 days had less). One of those
   used up and telling no figure leaves the account out, its reason
-  that window used up and when it is back (`spentSay`). A window of a
+  that window used up and when it is back (`spentSay`), then why its
+  whole isn't told (`notCounted`): Meoo's four accounts each said only
+  "积分用量 used up", which read as the reason (chen on Discord,
+  v0.1.5847). Where its whole is told, it counts at none left. A window of a
   few hours counts only where an account has no longer one that tells
   a figure: it is back within hours, and its bar says when it is used
   up. The tooltip says how the window was chosen. A window is told one
@@ -792,7 +812,16 @@ left, used, and their trend at a glance):
     million of the group's tokens cost there at those prices (`costs`,
     below), else what the account's own calls cost a million. The
     readings are the window's kept history (`provider.QuotaHistories`,
-    45 days) since it last started. A stretch where the share fell with
+    45 days) since it last started. A window with no reset that tells
+    its whole (`limit`) is topped up by grants, not started again:
+    Raccoon's Daily pool, given 300 of its 4,200 credits a day, and a
+    Meoo account's daily login, read as starting again each day, so a
+    day's readings were too few (chen on Discord, v0.1.5847). History
+    keeps such a window's whole with each reading (`QuotaPoint.Limit`),
+    a rise between two that tell one carries on (`topUp`), each
+    reading is what it left of the last whole (`inAmounts`), and a
+    grant's stretch and its calls are left out of the fit. Readings
+    kept before 2026-12-07 tell no whole and still start it again. A stretch where the share fell with
     no call of magpie's is use outside magpie, left out; a call while
     the share stood still goes with the next fall. The whole is the
     spend over the fall used, checked against a fit through the origin:
@@ -941,12 +970,12 @@ the tray panel's line, and keeps the Routing groups page's panel (chen,
 The page's card has a Hide of its own, a text button before its chevron
 while the card is open (folded, the row is the sum and the chevron; Hide
 fades in and out with the periods and Share, chen, 12-06): it hides that
-card alone, the small cards kept, and the status line says where it
+card and each group's saving line, the small cards kept, and the status line says where it
 comes back (chen, 12-06; `noSavingsPanel`,
 through `{"panel":false}`, on the root from boot.js as
 `data-savings-panel`, so it is gone from the first paint).
-Settings › General's Routing savings (`noSavings`) hides all three when
-Off, and On brings all three back, clearing `noSavingsCard` and
+Settings › General's Routing savings (`noSavings`) hides all three, and
+the groups' saving lines, when Off, and On brings all three back, clearing `noSavingsCard` and
 `noSavingsPanel` (in `settingsapi.Merge` and the savings route's
 `{"on":true}`); a `noSavings` the × saved before 12-05 keeps all three
 away until then.

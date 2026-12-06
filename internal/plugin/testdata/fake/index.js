@@ -265,6 +265,9 @@ export const FakePlugin = async ({ client, magpie }) => ({
   auth: {
     provider: ID,
     single: process.env.FAKE_KEYLESS === "1",
+    // FAKE_SAME: one account is one uid, whatever it is named by now, as
+    // WorkBuddy's plugin says (its nickname names it, or its phone)
+    same: process.env.FAKE_SAME === "1" ? (a, b) => (a.uid && b.uid ? a.uid === b.uid : undefined) : undefined,
     methods: [
       { type: "api", label: "API key", ...(process.env.FAKE_KEYLESS === "1" ? { keyless: true, authorize: async (inputs) => ({ type: "success", key: inputs.credential || "public-fixture" }) } : {}) },
       {
@@ -573,6 +576,11 @@ export const FakePlugin = async ({ client, magpie }) => ({
       if (p.models["fake-claude"]) p.models["fake-claude"].tag = " Long\n\tcontext \u202ewin\u200bdow, and more "
       if (p.models["fake-1"]) p.models["fake-1"].tag = { text: "not a string" }
       if (auth?.key === "few") return { "fake-1": p.models["fake-1"] }
+      // $FAKE_REGION: a file saying where the vendor is asked from, as
+      // Kiro lists by it: from "cn" no Claude model (ajyxqo8 on Discord)
+      if (process.env.FAKE_REGION && (await import("node:fs")).readFileSync(process.env.FAKE_REGION, "utf8").trim() === "cn") {
+        for (const id of Object.keys(p.models)) if (id.includes("claude")) delete p.models[id]
+      }
       // $FAKE_ZEN: a model as opencode-zen-free 0.1.3's models hook lists
       // it, its capabilities as it gives them (#1595): audio and video in,
       // thinking with no levels to pick
