@@ -351,6 +351,56 @@ request, newest first. A changed draft is tried again by itself; a new
 Smart create starts untried. `TestReplay*`, `TestRecentRequests`,
 `TestGroupReplayRoute`, `group-replay.test.cjs`.
 
+### Where requests would go now
+
+A group's editor shows, under the routing picker, where the draft's
+requests would go now by the routing picked (humorce on Discord, as the
+homepage's routing diagram draws it): each key and account in the order a
+request would try them, with the one thing that put it there, and after
+them those that can't take one now, saying why (paused, rate limited,
+resting, at its usage cap). The facts by routing: smart, pace and least
+used say each one's usage and when it renews, with a bar where there is
+room; in turn marks the next turn; by weight each member's share of the
+awake members' weights; free first free or paid; speed first the first
+token's wait and tokens a second lately; cheapest the price a million
+tokens; until used up and pace-drain the one in use, then usage; free
+quota by expiry and free-then-cheapest when the free quota is lost;
+small context first each one's window; order and manual nothing.
+
+`POST /api/groups/plan`
+([`group_draft.go`](../../internal/gui/group_draft.go)) checks the draft
+as a save would (`CheckGroup`; an unnamed draft is `draft`) and answers
+`gateway.PlanGroup`
+([`group_plan.go`](../../internal/gateway/group_plan.go)): the group's
+members found as if saved (`provider.MembersOf`), the pauses that hold
+now for a request naming no agent or folder (`PausedOut`), then
+`planGroupAs` with `dry` set, the same plan a request gets
+(`planGroup`), for a Chat request. Dry, no request is sent, no seat is
+asked for (`remoteSeat` with `ask` false), nothing is recorded, and no
+pool's state moves: `weighRouted` hands the strategy `routes.Peek(pool)`,
+for which `Rotate`, `Drain`, `PaceDrain` and `Fastest` read their turn,
+the seat in use and the next probe without writing them, and `Round`
+works on a copy of the round. So the request after a preview goes where
+the preview said (`TestPeekMovesNothing`,
+`TestGroupPlanIsTheNextRequestsOrder`).
+
+What decides besides the order is said instead of an order
+(`Depends`): small context first takes the smallest window that holds
+the request (`fit`), manual sends every request to the member picked
+(`manual`), and a routing a plugin serves isn't run for a preview, so a
+plugin's code never runs for a draft (`plugin`, the rows in listed
+order). Dry, a routing is served by its `routes.Builtin` strategy, not by
+a plugin registered over that name; with the `rotation` plugin off it is
+the listed order, as for a request. Weighing the seats can read an
+account's allowance in the background as routing does (at most once a
+minute, as the Allowance reads setting allows); nothing else is read.
+
+The editor asks again, debounced, when what it would send changes (the
+routing, members, weights, accounts, pause rules), and only while
+Advanced is open; a pause rule half typed is left out of the preview.
+Rows that move slide to their new place. `TestGroupPlan*`,
+`TestGroupPlanRoute`, `group-plan-preview.test.cjs`.
+
 ### A group's history
 
 Each version of a group is kept, as git keeps a file's
@@ -369,7 +419,14 @@ can't be read is never written over, and the save goes through.
 `POST /api/groups/history` lists a group's versions;
 `POST /api/groups/restore` (`RestoreGroup`) saves version `version` as a
 new `restored` version, so going back can be undone, keeping whether the
-group is on and its pick when the version has that model. The Routing
+group is on and its pick when the version has that model. The version is
+saved whole (`saveGroup(g, true)`): what it left unset is unset again
+(masking that follows Settings, no gateway `Keys`, no `Placed` order),
+where `SaveGroup` reads `""` and nil as a caller that doesn't know of
+them and keeps the saved group's (#9101,
+`TestRestoreGroupClearsWhatTheVersionLeftUnset`). `Former` is kept from
+the group, since a version from before a rename never knew its old ids.
+The Routing
 page opens it from History in a group's row menu or editor heading
 (`historySheet`): the versions newest first, each with the fields it
 changed, and the picked one told apart field by field from Now (or Now
@@ -379,7 +436,7 @@ empty (`match`, `levels`, `accounts`, `keys` and the others marked
 `omitempty`) is an empty list there, and adding or removing one is told
 item by item (`histVal`; #9083, where the sheet threw and never opened).
 `TestGroupHistory*`, `TestUnreadableGroupHistoryLeftAlone`,
-`group-history.test.cjs`.
+`TestRestoreGroupClearsWhatTheVersionLeftUnset`, `group-history.test.cjs`.
 
 ## Codex titles, descriptions, summaries and predictions
 
