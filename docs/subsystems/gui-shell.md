@@ -29,6 +29,7 @@ three.
 | No GUI build | `-tags nogui` builds magpie without the GUI: `hasGUI` is false and `runGUI` says to use `magpie tui`. The files of `internal/gui` that need Wails build under `!nogui`. | [`gui_off.go`](../../internal/cli/gui_off.go) |
 | Open at login's program | The record (a Run value on Windows, a launch agent on the Mac, an XDG entry on Linux) starts its program with `tray`, which only the app can open. Whichever build turns it on, Settings' switch or `magpie autostart on` from the app or the terminal build, it names the app (`atLogin`): the app names itself, and a build with no GUI (magpie-cli) names the app it goes with (`appFor`): `magpie.exe` beside it, else the copy `update.InstalledApp` finds, on Windows; magpie.app in /Applications, else ~/Applications, on the Mac. On Linux, where the two share install.sh's path and a program elsewhere can't be told apart, it names none and says so (`ErrNoApp`), unless a package's own entry starts magpie. Which build a program is comes from its headers (`showsTray`: a GUI-subsystem PE, a Mach-O loading WebKit), never from running it. The app opening repairs a record a terminal build wrote before this (#5308): on Windows the Run value, keeping its arguments and Task Manager's switch; on the Mac the launch agent. A record naming another copy of the app, or a program that isn't there or can't be read, is left. See `TestAnyBuildNamesTheAppInTheRunKey` and `TestRefreshRepairsATerminalBuildsRunValue` (real registry, under a key of the test's own), `TestTerminalBuildNamesTheMacApp`, `TestRefreshRepairsATerminalBuildsLaunchAgent`, `TestTerminalBuildOnLinuxWritesNoTray`, `TestShowsTray`. | [`autostart.go`](../../internal/autostart/autostart.go), [`tray.go`](../../internal/autostart/tray.go), [`autostart_windows.go`](../../internal/autostart/autostart_windows.go), [`autostart_darwin.go`](../../internal/autostart/autostart_darwin.go) |
 | The terminal quitting | `magpie tui` that served the gateway with an agent connected hands the gateway on as it quits, on Linux where nothing opens magpie at login (a WSL distro, a server over SSH; zaidu259434 on X): `keepGateway` starts magpie's service when it is installed, installs it (`daemon.Install`) when the user never removed it (`daemon.Removed`, a mark `magpie daemon uninstall` leaves), and otherwise starts `magpie serve` in its own session (`serveInBackground`, log in magpie's cache). Elsewhere, or with nothing connected, it only says the gateway stopped. Where magpie opens at login (`autostart.Enabled`, which on Linux counts a package's own autostart entry, also on a box no desktop logs into) it leaves the gateway to the app, and the note says `magpie autostart off` has the terminal hand it on where no desktop logs in (`atLoginNote`, #3756). | [`keep.go`](../../internal/tui/keep.go) |
+| The terminal with no agents | `magpie tui` decides gateway mode as `magpie web` does (`gatewaymode.Decide`: Settings' On or Off, then `--gateway`, a container, no agent found here), and in it leaves the Agents page out, the keys numbering the pages shown. In gateway mode, or with no agent to set, it opens on Providers; it used to quit with "no supported agents found", which left a server or a container with no terminal pages at all (sppp on Discord). The Agents page with no agent on it (gateway mode turned off) says in one line that other computers' agents connect through Remote magpie or `magpie agent config`, and a row's keys do nothing there; `magpie ls` with no agent names `magpie agent config <agent> --gateway`. See `TestNoAgentsOpensOnProviders`, `TestTUIGatewayModeFollowsSettings`, `TestTUIGatewayFlag` and `TestListNoAgentsSaysAgentConfig`. | [`tui.go`](../../internal/tui/tui.go), [`gatewaymode.go`](../../internal/gatewaymode/gatewaymode.go) |
 | The app quitting | A Quit the user chooses (the tray's Quit, the panel's and window's Quit, Command-Q on the Mac) while agents are connected to the gateway this process serves asks first (see [A Quit asks while agents go through magpie](#a-quit-asks-while-agents-go-through-magpie)). Closing the window only hides it: magpie stays in the menu bar or the system tray and the gateway keeps serving, on Windows too. | [`quitask.go`](../../internal/gui/quitask.go), [`quitask_app.go`](../../internal/gui/quitask_app.go), [`quitask.js`](../../internal/gui/assets/quitask.js) |
 
 ## Agent installation
@@ -191,11 +192,25 @@ apart from this computer's (huige545 on X). On Usage, `remoteGroups` in
 puts a remote's cards of several providers on one card named for that
 computer, each provider a box there as a bound one is (`drawBound`),
 named without the computer (`fromName`: "Codex", not "Codex · Office").
+Its heading spans the card, and its boxes stand side by side, as many
+columns as fit at 260px and no more than it has providers, one column on
+a narrow card (`.subscription-remote` in app.css; Emin on Discord: on a
+wide window one card stood its four providers in one tall column).
+Each box's logo moves it among that remote's providers only, by drag or
+Alt+arrows, as a card's does (`remoteUsageHandle`, `dragCards` with
+`remoteUsageLayout`, a grid row as tall as its tallest box), its grip
+4px inside the box's border. `moveRemoteUsage` saves the cards on the
+page, then the remote's providers, then what the order named that isn't
+shown, so the remote's card keeps its place; a failed save puts the
+order back. `byUsageOrder` puts a remote's card at the earlier of its
+own place and its computer's card's, and on that card in the
+providers' own order: either order holds when the other is changed, a
+card left alone (one provider) or arranged in the tray moves as it
+did, and the tray's Usage tab follows the providers' order.
 The card has no figures, spend row or "Show on its own" of its own, and
-sits where its first card was; dragged, it is saved by the remote's id,
-which `byUsageOrder` ranks the remote's cards by. A remote with one
-provider's cards keeps that card ("Codex · Office"), and a remote that
-couldn't be read keeps its own card saying why. A card the user merged
+sits where its first card was; dragged, it is saved by the remote's id.
+A remote with one provider's cards keeps that card ("Codex · Office"),
+and a remote that couldn't be read keeps its own card saying why. A card the user merged
 into another, or merged others into, stays as they put it. In the tray
 panel's Allowances tab, `panelPageCut` orders this computer's cards
 first, then unread remotes' own cards, then each read remote's, and
@@ -203,7 +218,12 @@ first, then unread remotes' own cards, then each read remote's, and
 section under the computer's name and a hairline; a balance run never
 joins two computers. The arranging lists the rows in the same order.
 `usage-remote-group.test.cjs` covers both, in both engines and all five
-languages, at 1000/420px and 440/360px, with the gaps to the cards beside.
+languages, at 1600/1000/420px and 440/360px, with the gaps to the cards beside.
+A remote's card alone is resized between 1600, 1000, 420 and 360px,
+open and folded, for its columns, heading, gaps and grips; its
+providers are dragged across columns and rows through a quota read,
+moved by keyboard, cancelled with Escape, saved through a reload, put
+back on a failed save, and arranged beside the card's own move.
 A remote whose routing group the user ticked, on a magpie there too old
 to tell the group's providers, has a `<remote>/~groups` card in its
 group: `fromName` names it *Routing groups*, and its reason is
@@ -280,8 +300,12 @@ JSON; a group of one reply tells that reply's own figure. Rates are shared
 between copies of a sum and never changed in place: adding makes new ones.
 A chart's parts don't send them; `settle` puts each part's median in
 `Part.TPS` (`tps`). The page's `ledSpeed` and `ledFloor` in `app.js` take
-the same median (`ledHistMedian`), and Other's row adds the histograms up
-(`ledRatesPlus`). The sums (`DecodeOut` over `DecodeMs`) stay for a
+the same median (`ledHistMedian`), and the Usage tab's folded Other row adds
+the histograms up (`ledRatesPlus`). The Requests ranking has no Other row:
+every provider, model or agent is a row of its own, and those past the
+chart's 7 colours (`LED_SHOWN`) keep the chart's grey Other as their swatch
+(`drawLedRank`, connor_yang on Discord; `usage-rank-flat.test.cjs`). The
+sums (`DecodeOut` over `DecodeMs`) stay for a
 magpie before rates. `TestGroupSpeedIsTheMedianOfItsReplies` has the
 reporter's shape. The Routing page's session "Avg. speed" stays summed
 tokens over summed time, as its tooltip says, beside the same over each
@@ -763,9 +787,10 @@ The lines also go on their own, the panel and the small cards kept
 `data-group-savings` on the root (from boot.js too, so a reload never
 draws them) and says Settings › General › Advanced brings them back.
 That fold has its row, Savings on group cards, and opens by itself
-while the lines are away. Routing savings On leaves `noGroupSavings`
-as it is, since the lines have their own row; a save of the Settings
-page never changes it (`settingsapi.Merge`). See
+while the lines are away. Routing savings On clears `noGroupSavings`
+with the panel's and the cards' marks, since On shows everything Off
+hid (OnurBennm on X); a save of the Settings page that doesn't turn
+Routing savings On never changes it (`settingsapi.Merge`). See
 `routing-group-save-hide.test.cjs` and `TestSettingsNoGroupSavings`. It reads nothing but the usage ledger, so it adds
 nothing to a request. See `group_savings_test.go` and
 `routing-group-savings.test.cjs`.
@@ -868,13 +893,24 @@ left, used, and their trend at a glance):
   An account that can't be told (unread, no share, not read since its
   window started again, or any `holdsWhy`: under 5% used, no clock, a
   clock but no length,
-  before magpie's log, nothing routed, maybe paid from credits; for a
+  before magpie's log, nothing routed, maybe paid from credits, maybe
+  paid from a balance of its own; for a
   share-used plan its `spendWhy`: a short window, too few readings, too
   little moved, too much outside magpie, a loose fit, a call with no
-  price) is left
+  price; else what the page sees itself: another magpie's account, a
+  model family's window, a pool whose models aren't known, a window
+  whose using up doesn't stop the account, a key naming no account
+  beside another of its provider) is left
   out of the sum, never silently: the row says `n/N accounts` when one
   is left out, and the tooltip names each with its reason
-  (`notCounted`). Pay-as-you-go members hold no figure. The bar is what
+  (`notCounted`). "not reckoned yet" is only for a card magpie hasn't
+  reckoned at all. A card's balance (`balance`) keeps its windows from
+  being reckoned only when it is a purse of its own beside them
+  (`paidApart` in `internal/usage/window_holds.go`: Codex's credits, a
+  ClinePass key's balance), said as `holdsWhy` `balance`. One that is a
+  window's own left told again, in that window's unit (Meoo's "0 积分"
+  beside its 积分用量, chen on Discord, v0.1.5874), is not, and the
+  window is reckoned or says why as any other. Pay-as-you-go members hold no figure. The bar is what
   is left of the sum.
 
   Windows of different lengths (a plan's credits beside a weekly
@@ -986,10 +1022,14 @@ comes back (chen, 12-06; `noSavingsPanel`,
 through `{"panel":false}`, on the root from boot.js as
 `data-savings-panel`, so it is gone from the first paint).
 Settings › General's Routing savings (`noSavings`) hides all three, and
-the groups' saving lines, when Off, and On brings all three back, clearing `noSavingsCard` and
-`noSavingsPanel` (in `settingsapi.Merge` and the savings route's
-`{"on":true}`); a `noSavings` the × saved before 12-05 keeps all three
-away until then.
+the groups' saving lines, when Off, and On brings all three and the
+lines back, clearing `noSavingsCard`, `noSavingsPanel` and
+`noGroupSavings` (in `settingsapi.Merge` and the savings route's
+`{"on":true}`; OnurBennm on X); a `noSavings` the × saved before 12-05
+keeps all three away until then. Another window (the tray panel, a
+second browser) follows a change as it reads the state again on focus:
+`load` calls `routingSavedShown` once that read lands, since the focus's
+own tick looks before it has.
 The × sits on the card's top right corner, half outside it, over neither row
 and never on the chevron, which the row's overflow had pushed under it
 in a narrow sidebar; with a mouse it shows while the pointer is over
