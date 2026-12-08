@@ -97,7 +97,7 @@ func init() {
 	// names, as the built-in does: the homes stay where they are.
 	movers["grok"] = &mover{
 		pkg:    "@magpie-community/opencode-grok-auth",
-		min:    "0.2.14", // 0.2.14: Grok Build 2's Cursor sign-in (cursor::session) is never sent as the xAI one, and its failure says how to go back (plugins#1910); the reasons for earlier mins are in this line's git history
+		min:    "0.2.16", // 0.2.16: a replayed custom_tool_call or tool search item without an id gets one made from its call_id, which Grok requires (plugins#2150); the reasons for earlier mins are in this line's git history
 		agents: []string{"grok"},
 		out: func() ([]Moving, error) {
 			var out []Moving
@@ -210,7 +210,7 @@ func init() {
 	// the plugin reads cursor-agent's token as the built-in does.
 	movers["cursor"] = &mover{
 		pkg:    "@magpie-community/opencode-cursor-auth",
-		min:    "0.2.74", // 0.2.74: Auto's optimize_for modes are models of their own (auto-smart-intelligence, auto-smart-balanced, auto-smart-cost), each run as auto-smart with that mode, counted in the pool and credit grants auto-smart is in, and a mode the list no longer has is refused instead of sent as a model id (plugins#289, #2144); the reasons for earlier mins are in this line's git history
+		min:    "0.2.75", // 0.2.75: the sign-in poll sends Content-Type alone, as cursor-agent does (plugins#2050, #2146); the reasons for earlier mins are in this line's git history
 		agents: []string{"cursor"},
 		out: func() ([]Moving, error) {
 			if CursorExecutable() == "" || cursorSignedOut() {

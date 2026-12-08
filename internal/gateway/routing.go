@@ -1009,17 +1009,21 @@ func googleSuspended(p provider.Provider, status int, body []byte) bool {
 
 // googleSignIn says p is signed in to Google's Code Assist with a Google
 // account: the built-in Antigravity or Gemini CLI account, or the
-// community plugin's that does the same, the Antigravity plugin's (OAuth)
-// or agy-cli's (Google's own agy program). A plugin account's Agent is
+// community plugin's that does the same, the Antigravity plugin's (OAuth),
+// agy-cli's (Google's own agy program) or agy-tui's (the same agy, driven
+// through its own interactive mode). A plugin account's Agent is
 // "plugin", so a suspended plugin account was read as an unknown failure
-// and asked again every few minutes (plugins#1148).
+// and asked again every few minutes (plugins#1148). agy-tui was left out:
+// its "Third-party quota reached" on Opus rested the whole account, and
+// Gemini 4 Neon, its own pool 97% left, was answered Opus's 429 from the
+// rest in 10 ms until the reset (plugins#2093, evan-hakuya).
 func googleSignIn(p provider.Provider) bool {
 	switch accountAgent(p) {
 	case "antigravity", "gemini":
 		return true
 	}
 	switch p.PluginProvider() {
-	case "antigravity", "agy-cli":
+	case "antigravity", "agy-cli", "agy-tui":
 		return true
 	}
 	return false
@@ -2591,8 +2595,10 @@ func antigravityPoolSpent(c candidate, why string, body []byte) bool {
 
 // agyBridgeQuota is the agy-cli plugin's quota refusal as a relay passes it
 // on ("agy bridge: Antigravity quota reached: Individual quota reached. …
-// Resets in 115h…"), or Code Assist's, which names the model itself.
-var agyBridgeQuota = lazyre.New(`(?i)\bagy bridge: antigravity quota reached: (?:individual|third-party) quota reached\b|\bexhausted your capacity on this model\b`)
+// Resets in 115h…"), the agy-tui plugin's ("agy-tui: Antigravity quota
+// reached: Third-party quota reached. …", plugins#2093), or Code Assist's,
+// which names the model itself.
+var agyBridgeQuota = lazyre.New(`(?i)\bagy(?: bridge|-tui): antigravity quota reached: (?:individual|third-party) quota reached\b|\bexhausted your capacity on this model\b`)
 
 // modelLimitedBy is modelLimited, and a Claude account's plain rate limit
 // (claudeModelRate) too, which the reply's headers help tell.
@@ -2813,7 +2819,7 @@ func restOverload(c candidate, header http.Header, now time.Time) (time.Duration
 	routed.overloads[id] = run
 	routed.Unlock()
 	d := min(overloadRest()<<min(run.n-1, 10), 20*overloadRest())
-	d = time.Duration(float64(d) * (0.8 + 0.4*rand.Float64()))
+	d = time.Duration(float64(d) * overloadJitter())
 	if w := retryAfter(header, now); w > d {
 		d = min(w, overloadRestMost)
 	}
@@ -2824,6 +2830,11 @@ func restOverload(c candidate, header http.Header, now time.Time) (time.Duration
 // overloaded: 30 times retryPause, 30s, as the patience's longest pause
 // (replanLongest).
 func overloadRest() time.Duration { return 30 * retryPause }
+
+// overloadJitter spreads an overload rest ±20%, so a pool's accounts
+// don't come back together (a variable for tests to set the order they
+// come back in, TestGroupAsksAMemberBackAfterTheRound)
+var overloadJitter = func() float64 { return 0.8 + 0.4*rand.Float64() }
 
 // forgetOverload lifts c's overload rest and starts its ladder over:
 // what was overloaded is no longer where c is asked (a Remote magpie
