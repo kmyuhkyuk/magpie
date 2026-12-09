@@ -2349,6 +2349,7 @@ If OpenRouter says a model isn’t served on the endpoint magpie chose, magpie b
 - **Cost..** The Usage tab prices each call with OpenRouter’s prices from models.dev, or the model maker’s list price when the catalog has none. A model listed at $0, such as one ending in `:free`, shows free beside it in magpie’s pickers.
 - **Which provider answered..** OpenRouter names the provider that served each reply. magpie keeps it, and the call’s details in the Usage tab show it as Upstream provider.
 - **Credits..** The OpenRouter row shows what is left of the credits purchased, in dollars: total credits purchased less total usage, read from `/api/v1/credits`. OpenRouter’s API doesn’t report grants, so credits granted to the account aren’t in the figure, and the card says so. It’s the whole account’s figure, so each key of one account shows the same.
+- **Free models a day..** Beside the balance, a Free models window counts the requests made today to models whose id ends in `:free` against the account’s daily limit (50 a day, 1,000 once 10 credits have been bought), read from `/api/v1/key`. It starts again at 00:00 UTC. When OpenRouter doesn’t answer, the balance is shown without it.
 
 ## Several keys and free models
 
@@ -2404,7 +2405,7 @@ OpenRouter’s free models take 20 requests a minute. Set `magpie provider rpm o
 
 ### Does magpie show my OpenRouter credits?
 
-Yes. magpie reads OpenRouter’s credits endpoint and shows what is left of the credits purchased, in dollars: total credits purchased less total usage. OpenRouter’s API doesn’t report grants, so they aren’t included. The figure is for the whole account, so every key of one account shows the same.
+Yes. magpie reads OpenRouter’s credits endpoint and shows what is left of the credits purchased, in dollars: total credits purchased less total usage. OpenRouter’s API doesn’t report grants, so they aren’t included. The figure is for the whole account, so every key of one account shows the same. Beside it, the free models’ requests used today are shown against the daily limit, which starts again at 00:00 UTC.
 
 ### Why does magpie fetch OpenRouter’s model list from /api/v1?
 
@@ -9877,7 +9878,7 @@ Vercel's `/v1/models` says each row's type, and magpie sorts by it:
 ## Notes
 
 - Vercel AI Gateway is a relay: put it in a routing group beside OpenRouter or a maker's own account, and when one fails the group's next member answers.
-- Vercel's billing and credit are in the Vercel dashboard; magpie's Usage records each request's tokens.
+- The Vercel row shows the team's AI Gateway credits left, in dollars, read from `/v1/credits` with the key, and the Token Pass credit left beside it when the team has a pass (the balance doesn't include it). It's the team's figure, so every key of one team shows the same. magpie's Usage records each request's tokens.
 
 ## FAQ
 
@@ -11921,10 +11922,10 @@ It answers `{ outcome, credit?, streak?, message? }`:
 | `done` | Checked in already today. A vendor that answers 2xx with nothing left to claim is `done`, not `failed`. |
 | `ineligible` | The account can’t take part. |
 | `inactive` | No check-in is running. |
-| `captcha` | The vendor asks for a captcha. Never solve it: the user checks in in the vendor’s own app. |
+| `captcha` | The vendor asks for a captcha. Never solve it: the user answers it. Say where in `message` (the app or page, and by when); magpie shows it in place of “check in in its own app”. |
 | `failed` | It didn’t work. magpie asks again later that day. |
 
-`streak` is the days in a row, and `message` is shown as it is. A hook that throws, or answers no outcome above, is `failed`. It runs in the account’s scope, so a token it renews with `client.auth.set` is saved to that account.
+`streak` is the days in a row, and `message` is shown as it is, as plain text, up to 300 characters. A hook that throws, or answers no outcome above, is `failed`. It runs in the account’s scope, so a token it renews with `client.auth.set` is saved to that account.
 
 ## Card actions
 
@@ -12162,14 +12163,14 @@ export function onRequest(body, ctx) {
 
 ### When a hook fails
 
-A hook has 250 ms for a request, a provider’s try or a whole reply and 50 ms for an event; loading has a second. A hook that throws, runs out of time or returns something else goes on as if it weren’t there: the request or the event is sent as it was. Settings → Plugins shows each middleware’s hooks, how many calls it had, the average time each took and how many failed, with the last error. The hooks see what the agent sent and gets back, before magpie’s redaction on the way out and after it on the way back. magpie’s own requests (thread titles, the router’s classifier, the web searches and image descriptions it makes for an agent’s request) don’t go through middleware.
+A hook has 5 seconds for a request, a provider’s try or a whole reply and a second for an event; loading has 5 seconds. These are far past what a hook needs, so a busy computer doesn’t cut one short. A hook that throws, runs out of time or returns something else goes on as if it weren’t there: the request or the event is sent as it was. A middleware that runs out of time sits out the rest of that request. Settings → Plugins shows each middleware’s hooks, how many calls it had, the average time each took and how many failed, with the last error. The hooks see what the agent sent and gets back, before magpie’s redaction on the way out and after it on the way back. magpie’s own requests (thread titles, the router’s classifier, the web searches and image descriptions it makes for an agent’s request) don’t go through middleware.
 
 ### Routings and usage rows
 
 The same module can also export `strategies` and `onUsage`. Such a file can be named `*.gateway.js`, and a package can say `"magpie": { "gateway": "./gw.js" }`.
 
-- **Routings..** Each `strategies[name]` is a routing named `<plugin>/<name>` (the package’s short name, or the file’s name without `.gateway.js`), offered in every routing picker of a provider, a pool and a group while the plugin is on. It is a function `(pool, seats, options)`, or an object with `order`, and returns the order to try the seats in, as indexes. Each seat has `key`, `account`, `known`, `learns`, `used`, `soon` (when its windows renew, in ms), `pace`, `weight`, `resting` and `tokens` (what it was sent lately). It has 20 ms; if it throws, takes longer or returns something else, the seats are tried in their listed order. Off, a provider or group routed by it is too.
-- **Usage..** `onUsage(row, options)` gets each request’s usage row after it ends: provider, account and key, model, tokens, `ms`, `ttftMs`, status, error type and cost, never a body, prompt or error text. It runs on its own, so a request never waits for it; rows that come while it is busy past a queue are dropped and counted. It has 250 ms.
+- **Routings..** Each `strategies[name]` is a routing named `<plugin>/<name>` (the package’s short name, or the file’s name without `.gateway.js`), offered in every routing picker of a provider, a pool and a group while the plugin is on. It is a function `(pool, seats, options)`, or an object with `order`, and returns the order to try the seats in, as indexes. Each seat has `key`, `account`, `known`, `learns`, `used`, `soon` (when its windows renew, in ms), `pace`, `weight`, `resting` and `tokens` (what it was sent lately). It has 2 seconds; if it throws, takes longer or returns something else, the seats are tried in their listed order. Off, a provider or group routed by it is too.
+- **Usage..** `onUsage(row, options)` gets each request’s usage row after it ends: provider, account and key, model, tokens, `ms`, `ttftMs`, status, error type and cost, never a body, prompt or error text. It runs on its own, so a request never waits for it; rows that come while it is busy past a queue are dropped and counted. It has a second.
 
 ```
 // spread.gateway.js

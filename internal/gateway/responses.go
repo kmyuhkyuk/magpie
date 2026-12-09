@@ -347,7 +347,7 @@ func readResponses(body []byte, facts bool) (*Request, error) {
 func readResponsesFor(body []byte, facts, keepInstructions bool) (*Request, error) {
 	decode := decodeJSON
 	if facts {
-		decode = decodeJSONView
+		decode = decodeJSONFacts
 	}
 	// Responses Lite's tools, sent as the first input item (#350)
 	body = liftAdditionalTools(body)
@@ -1169,18 +1169,57 @@ func withoutSearchCalls(body []byte) []byte {
 // interrupted, or failed with no answer — is the user's next turn, as a
 // message after a Chat tool message or an Anthropic tool_result message
 // is, and turnIn tells it so.
+//
+// Each run of messages it joins gets one slice of its parts' sum, and out
+// is made for the runs: grown an append at a time they were copied again
+// and again, ~670 KB of a long Codex turn's reading. A joined message's
+// parts are always a slice of their own, so nothing is written into one
+// of msgs'.
 func mergeTurns(msgs []Message) []Message {
-	var out []Message
-	for _, m := range msgs {
-		if n := len(out); n > 0 && out[n-1].Role == m.Role && (m.Role == "user" || m.Role == "assistant") {
-			at := len(out[n-1].Parts)
-			out[n-1].Parts = append(out[n-1].Parts, m.Parts...)
-			if m.Role == "user" && len(m.Parts) > 0 && !slices.ContainsFunc(m.Parts, isResult) && slices.ContainsFunc(out[n-1].Parts[:at], isResult) {
-				out[n-1].Parts[at].opens = true
-			}
+	joins := func(i int) bool {
+		r := msgs[i].Role
+		return i > 0 && msgs[i-1].Role == r && (r == "user" || r == "assistant")
+	}
+	runs := 0
+	for i := range msgs {
+		if !joins(i) {
+			runs++
+		}
+	}
+	if runs == 0 {
+		return nil
+	}
+	out := make([]Message, 0, runs)
+	for i := 0; i < len(msgs); {
+		j := i + 1
+		for j < len(msgs) && joins(j) {
+			j++
+		}
+		if j == i+1 {
+			out = append(out, msgs[i])
+			i = j
 			continue
 		}
-		out = append(out, m)
+		n := 0
+		for _, m := range msgs[i:j] {
+			n += len(m.Parts)
+		}
+		if n == 0 {
+			// nothing to join: the first one's parts as they were, nil or not
+			out = append(out, msgs[i])
+			i = j
+			continue
+		}
+		parts := make([]Part, 0, n)
+		for k, m := range msgs[i:j] {
+			at := len(parts)
+			parts = append(parts, m.Parts...)
+			if k > 0 && m.Role == "user" && len(m.Parts) > 0 && !slices.ContainsFunc(m.Parts, isResult) && slices.ContainsFunc(parts[:at], isResult) {
+				parts[at].opens = true
+			}
+		}
+		out = append(out, Message{Role: msgs[i].Role, Parts: parts})
+		i = j
 	}
 	return out
 }
@@ -1966,6 +2005,18 @@ type responsesDecoder struct {
 	// thought: a summary part of the open reasoning item has given text,
 	// so the next part is set apart from it
 	thought bool
+	// customs are the custom_tool_calls streaming, read as function calls
+	// (asFunctionCall)
+	customs []*customCall
+	// given are the calls given the client, by "id:"+item id and
+	// "call:"+call_id: a call whose item is done with none of its events
+	// before is given then, once
+	given map[string]bool
+	// gave: the client was given something (text, a call, a search);
+	// dropped and unknown are the output items it wasn't, a call it had
+	// to run and a kind magpie doesn't know (noteItem)
+	gave             bool
+	dropped, unknown []string
 }
 
 // rCall is a function_call item added before its arguments came (#3985):
@@ -2129,6 +2180,37 @@ func pickArgs(streamed, done string) string {
 }
 
 func (d *responsesDecoder) decode(data string, emit func(Event)) error {
+	lines, ok := d.asFunctionCall(data)
+	if !ok {
+		return d.decodeEvent(data, emit)
+	}
+	for _, line := range lines {
+		if err := d.decodeEvent(line, emit); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// noteGiven notes the call an item is as given the client.
+func (d *responsesDecoder) noteGiven(it rItem) {
+	if d.given == nil {
+		d.given = map[string]bool{}
+	}
+	if it.ID != "" {
+		d.given["id:"+it.ID] = true
+	}
+	if it.CallID != "" {
+		d.given["call:"+it.CallID] = true
+	}
+}
+
+// wasGiven: the call an item is went to the client already.
+func (d *responsesDecoder) wasGiven(it rItem) bool {
+	return it.ID != "" && d.given["id:"+it.ID] || it.CallID != "" && d.given["call:"+it.CallID]
+}
+
+func (d *responsesDecoder) decodeEvent(data string, emit func(Event)) error {
 	var ev struct {
 		Type  string `json:"type"`
 		Delta string `json:"delta"`
@@ -2182,7 +2264,8 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 				d.waiting = append(d.waiting, c)
 				return nil
 			}
-			d.called, d.calling = true, true
+			d.called, d.calling, d.gave = true, true, true
+			d.noteGiven(ev.Item)
 			emit(Event{Kind: KToolStart, ID: ev.Item.CallID, Name: ev.Item.Name})
 		}
 		if ev.Item.Type == "reasoning" {
@@ -2198,6 +2281,7 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 		}
 	case "response.output_text.delta":
 		d.endCall(emit)
+		d.gave = d.gave || ev.Delta != ""
 		emit(Event{Kind: KText, Text: ev.Delta})
 	case "response.reasoning_summary_part.added":
 		// a summary comes in parts, each a heading and its paragraph; a
@@ -2240,6 +2324,7 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 			d.full = ev.Arguments
 		}
 	case "response.output_item.done":
+		d.noteItem(ev.Item.Type)
 		if ev.Item.Type == "function_call" {
 			if d.giving == nil {
 				if c := d.waitingCall(ev.Item.ID, ev.OutputIndex); c != nil {
@@ -2250,6 +2335,17 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 					}
 					return d.give(c, emit)
 				}
+			}
+			if !d.calling && d.giving == nil && !d.wasGiven(ev.Item) {
+				// done with none of its events before it (an upstream
+				// that streams a call only whole): given now, whole
+				d.called, d.gave = true, true
+				d.noteGiven(ev.Item)
+				emit(Event{Kind: KToolStart, ID: ev.Item.CallID, Name: ev.Item.Name})
+				if args := cmp.Or(string(ev.Item.Arguments), "{}"); args != "" {
+					emit(Event{Kind: KToolArgs, Text: args})
+				}
+				return d.giveWaiting(false, emit)
 			}
 			if ev.Item.Arguments != "" {
 				d.full = string(ev.Item.Arguments)
@@ -2289,6 +2385,7 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 					hits = append(hits, Hit{Title: src.URL, URL: src.URL})
 				}
 			}
+			d.gave = true
 			emit(Event{Kind: KSearch, Text: a.Query, Hits: hits})
 		}
 	case "response.completed", "response.incomplete", "response.failed":
@@ -2317,6 +2414,12 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 		if err := d.giveWaiting(true, emit); err != nil {
 			return err
 		}
+		// a reply that left out a call its client had to run is not a
+		// reply with nothing more to do (responsesItemFate)
+		if why := d.unrun(); why != "" {
+			emit(Event{Kind: KError, Text: why, Status: http.StatusBadGateway})
+			return nil
+		}
 		stop := "stop"
 		if ev.Response.Status == "incomplete" {
 			stop = "length"
@@ -2328,7 +2431,7 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 			stop = "tool"
 		} else {
 			for _, it := range ev.Response.Output {
-				if it.Type == "function_call" {
+				if it.Type == "function_call" || it.Type == "custom_tool_call" || it.Type == "tool_search_call" {
 					stop = "tool"
 				}
 			}

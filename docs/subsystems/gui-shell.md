@@ -828,7 +828,18 @@ left, used, and their trend at a glance):
 
 - what the group's plans hold and have left, added up (`planTokens`):
   for each account the group can send through, a provider once as the
-  plan bars count them, its windows in tokens (`windowTokens`), and of
+  plan bars count them, over the members the gateway sends to
+  (`routedMembers`, as `provider.Group.routes`): a manual group's pick
+  alone, else every member the group hasn't switched off (`off`), with
+  no fallback to all of them when every one is, and none whose provider
+  is off. `/api/usage/groups` prices the same set (`groupModels` walks
+  `FindGroup`'s members). A member switched off is in no count; the
+  tooltip names them apart. Before, a group of the user's counted them
+  (`shownMembers`, which only drops a found group's providers that are
+  off, is the card's list, not this): chen on Discord, v0.1.5987, was
+  told 4/14 accounts where 6 were the group's own, and ≈4.0M / 17M left
+  for a group none of whose own 9 accounts could be reckoned. Each
+  account's its windows in tokens (`windowTokens`), and of
   those a day or longer (`binds`, as `budgetSpan`) the one with the
   fewest tokens left, a tie to its bar (`tokenWindows`), since routing
   stops an account when any of its windows runs out
@@ -918,8 +929,9 @@ left, used, and their trend at a glance):
   An account that can't be told (unread, no share, not read since its
   window started again, or any `holdsWhy`: under 5% used, no clock, a
   clock but no length,
-  before magpie's log, nothing routed, maybe paid from credits, maybe
-  paid from a balance of its own; for a
+  before magpie's log, nothing routed, maybe paid from credits, a
+  balance beside its plan, said as which of the two paid magpie's calls
+  not being known; for a
   share-used plan its `spendWhy`: a short window, too few readings, too
   little moved, too much outside magpie, a loose fit, a call with no
   price; else what the page sees itself: another magpie's account, a
@@ -928,7 +940,10 @@ left, used, and their trend at a glance):
   beside another of its provider) is left
   out of the sum, never silently: the row says `n/N accounts` when one
   is left out, and the tooltip names each with its reason
-  (`notCounted`). "not reckoned yet" is only for a card magpie hasn't
+  (`notCounted`). A row
+  with plan accounts none of which can be told says "total unknown"
+  and `0/N accounts`, with an empty bar, and its tooltip says the total
+  isn't known, which is not none left. "not reckoned yet" is only for a card magpie hasn't
   reckoned at all. A card's balance (`balance`) keeps its windows from
   being reckoned only when it is a purse of its own beside them
   (`paidApart` in `internal/usage/window_holds.go`: Codex's credits, a
@@ -943,7 +958,8 @@ left, used, and their trend at a glance):
   added up: the sum is what each has left now, before it starts again,
   and the tooltip says so. Each provider's line names its windows and
   their soonest reset. When another group sends through the same
-  accounts, the tooltip says that what is left is shared with it.
+  accounts (by its own `routedMembers`), the tooltip says that what is
+  left is shared with it.
 - the group's own tokens (input and output, cache aside) over the last
   7 days, up or down on the 7 before, and the 14 days as small bars,
   from `GET /api/usage/groups` (`groupTokenUse` in
@@ -997,6 +1013,21 @@ The page asks for it as it asks for the savings (`askTokens`), with the
 same rule for drawing again. A group with neither line has none; Hide
 plans folds it with the bars. See `group_tokens_test.go` and
 `routing-group-tokens.test.cjs`.
+
+The rows also go on their own, the bars and the saving lines kept (chen
+on Discord, 12-09), as the saving lines do: a right-click on a Tokens
+row opens the app's menu (`openRowMenu`, `tokenLineMenu`) with Hide
+this line alone, which hides every group's row, saves `noGroupTokens`
+through `POST /api/settings/group-tokens` `{"on":false}`, puts
+`data-group-tokens` on the root (from boot.js too, so a reload never
+draws them) and says, for at least 5 seconds, that Settings › General
+› Advanced brings them back. That fold has its row, Tokens on group
+cards, Off while they are away (the fold opening by itself then), and
+On sends `{"on":true}`. Only that route sets it: a save of the
+Settings page keeps it (`settingsapi.Merge`), and Routing savings On
+leaves it. The row is still drawn and only hidden (routing.css), so
+`askTokens` asks as before. See `routing-group-tokens-hide.test.cjs`
+and `TestSettingsNoGroupTokens`.
 
 The same sum over every group is said in large type where magpie opens
 (`plugins/routing/saved.js`): a card at the top of the window sidebar's
@@ -1135,10 +1166,18 @@ for an agent, has no line. See `routing-corrections.test.cjs`.
 A Usage card of several accounts (not a card of keys, which has its sum)
 has "All N accounts" under its head, and the tray panel's group of
 several the same strip above its cards (`quotaAll`, CryptoSarom on
-X). A routing group's row has a line for each provider among its
-members: what is left of that provider's accounts together
-(`groupQuota` in `plugins/routing/client.js`, drawn again when
-`quotas` is new). The line is the provider's name, a bar and its
+X). A routing group's row has a line for each provider among the
+members the Tokens row counts: what is left of that provider's
+accounts together (`groupQuota` in `plugins/routing/client.js`, drawn
+again when `quotas` is new). Those members are `barMember`'s: one the
+group sends to (`routedMembers`: a manual group's pick, else every
+member not switched off), whose provider is known and on. A member
+switched off in the group has no bar and is on the members line beside
+them, said "(off)" (`planRest`). Before, the bars were over
+`shownMembers`, so chen's group (Discord, v0.1.6001) had bars for four
+providers switched off in it, whose hover said what the group can use,
+over a Tokens row of 0/9 (`routing-group-bars-routed.test.cjs`, with
+chen's data in `fixtures/chen-group-bars.json`). The line is the provider's name, a bar and its
 words (`planFigure`). The bar is the plan's window, as on the Routing
 page (its credits, else its longest window, or its shortest as Expand's
 "Bars show the shortest window" says; of two alike, the fuller),
@@ -1658,7 +1697,7 @@ covers it in both engines, every language and a narrow window.
 - A box that scrolls inside a page keeps the wheel at its ends: wheeled past its top or foot, the page stays where it was (碳碳双键 on Discord, Requests' list on Usage). `holds` in app.js marks every box between the pointer and its `.view` that scrolls vertically and overflows (`.holds`), on `pointerover` and on each wheel, and app.css gives `.holds` `overscroll-behavior-y: contain` (the Mac's bounce stays, on the box). It is not one CSS rule for every box because Chromium (WebView2, magpie web) holds the wheel in a box told to contain even when it doesn't overflow, and in one that scrolls only sideways, so a short list or a wide table would stop the page. `.holds` is under `:where()`, so a rule that passes the wheel on still does (`.mchips` in a short window, #833). The page itself (`.view`) and the document chain as before. An engine with no `overscroll-behavior` (Safari 15, macOS 12's WebKit until Safari is updated; Safari 16+, WebKitGTK and Chromium have it) gets the same from `compat.js`: a wheel over a `.holds` box at its end in the wheel's direction is cancelled, so there the Mac's bounce at the box's end is lost. A guard in `inner-scroll-contain.test.cjs` builds every rule in every stylesheet under assets that scrolls a box vertically from its own selector, fills it and points at it, and fails naming the file and selector of one that doesn't hold the wheel (a rule that sets `overscroll-behavior` back to auto, or a box `holds` doesn't reach). See `inner-scroll-contain.test.cjs`.
 - An agent's model list (`openAgentModels`) shows every model by default; an agent with none shown can't connect and says so (AllHiddenError opens the list), so the default stays and a saved list is never changed. In its rail of providers (more than two providers, 600px or wider) each row has a tri-state tick at its end (`.am-rk`, `role=checkbox`, `aria-checked` true, mixed or false): a click shows or hides every model of that provider without picking it, a model in use staying shown as Hide all keeps it; *All providers*' tick is the foot's Show all / Hide all, asked twice (coolAndyHe on X, `agent-models-provider-ticks.test.cjs`).
 - An agent's model list goes by provider or by maker (*By provider* / *By maker* beside its title, kept as `magpie.agentModelsBy`; elis_pina on X). By maker, the routing groups stay first, then a server of the user's own (a `KindLocal` preset such as Ollama or LM Studio, or a Remote magpie: the model's `server`) keeps its models under its name as by provider (maohy915 on X), and every other provider's models stand under their maker, in the provider editor's order of makers and the newest first. Either way each group's models go by the day they came out, the newest first, Other's by the name shown as the editor's (quentin_hsu on X), unless the user dragged an order (`agentGroups`, `released`; elis_pina on X) (`makerGroups` in [`modelorder.js`](../../internal/gui/assets/modelorder.js), from each model's `maker`, the editor's `modelMaker`); a row draws its provider's logo and name, the rail's first row is *All makers*, a maker's tick shows or hides its models of every provider, and a search also matches a maker's or a provider's name. The Order view hides the choice. A Remote magpie's own routing groups (its list's `magpie_by` is `routing group`, `catalog.ByGroup`; `Entry.RemoteGroup`, the model's `route`) stand with the routing groups, by maker and by provider alike: a group of their own named *Routing groups · <the Remote's name>*, right after the user's own and before every other, drawn with the fan and no maker's logo, its tick taking out that magpie's groups alone, and the Order view's row saying whose it is (maohy915 on X: they were among the makers). They keep the Remote's name as their `group`, so what is shown and the order go by that provider as before; the field picker and connect still list them under the Remote. The Remote's editor draws them first under *Routing groups* (`modelOrder`). A Remote magpie's models a server on that computer runs (its list's `magpie_local`, `Entry.LocalServer`; the model's `local` with `runBy`, the server's name there, and `runIcon`, its logo) are a group of their own the same way, by maker and by provider: named *<the server> · <the Remote's name>* ("Ollama · Office"), with the server's logo, right after the user's own local servers' groups (the model's `local` without `runBy`), else right after that Remote's group, its tick taking out those alone, and the Order view's row saying whose it is (maohy915 on X: 远程magpie中Ollama的还没有单独列出). The Remote's editor draws them after its routing groups, under the server's name, not among the makers (the editor model's `local`). `TestAgentModelsSayTheirMaker`, `TestAgentModelsSayTheirServer`, `agent-models-by-maker.test.cjs`, `agent-models-other-by-name.test.cjs`, `TestRemoteGroupsSayTheyAreGroups`, `remote-groups-apart.test.cjs`, `TestRemoteLocalModelsSayTheirServer`, `remote-local-apart.test.cjs`.
-- A model picker never drops a routing group without a word. A field gets the user's groups its options lack as `unserved` (`unservedIn` in [`agent_models.go`](../../internal/gui/agent_models.go), each with the value the agent's picker takes it as, `group/<id>` or OpenCode's `magpie/group/<id>`, and `provider.UnservedGroups`' why), and `unservedRows` in app.js lists them last in the Routing groups section, the why as the row's note in the page's language. One the gateway can't serve now is greyed (`.unserved`, `aria-disabled`) and a click picks nothing. One only the agent's own lists leave out (`pick`) is picked as any other: `setPick` first sends `POST /api/agent-models/{id}` with `show` (`provider.ShowFor`), then sets it (@CHENGJIAHEGOXIS on X: DeepSeek-API-Agents was in no section of Codex's picker). Neither has a favourite star. `TestModelFieldSaysWhichGroupsItLacks`, `picker-unserved-groups.test.cjs`.
+- A model picker never drops a routing group without a word. A field gets the user's groups its options lack as `unserved` (`unservedIn` in [`agent_models.go`](../../internal/gui/agent_models.go), each with the value the agent's picker takes it as, `group/<id>` or OpenCode's `magpie/group/<id>`, and `provider.UnservedGroups`' why). A group is named as the agent's lists name it (`Group.Ref`): a found group the user saved as theirs is `auto/<model>`, so a picker offering it has no grey `group/auto-<slug>` twin saying the agent can't use its models, and picking one taken out of the agent's list puts that id back (#9362, leohxj, JJasonSun; `TestSavedFoundGroupIsOneRowInEveryPicker`), and `unservedRows` in app.js lists them last in the Routing groups section, the why as the row's note in the page's language. One the gateway can't serve now is greyed (`.unserved`, `aria-disabled`) and a click picks nothing. One only the agent's own lists leave out (`pick`) is picked as any other: `setPick` first sends `POST /api/agent-models/{id}` with `show` (`provider.ShowFor`), then sets it (@CHENGJIAHEGOXIS on X: DeepSeek-API-Agents was in no section of Codex's picker). Neither has a favourite star. `TestModelFieldSaysWhichGroupsItLacks`, `picker-unserved-groups.test.cjs`.
 - An agent's model list never drops a provider without a word either. A provider whose every model serves only through routing groups (its own *Only through routing groups*, `Provider.Unlisted`, or a group that lists alone, `Group.Unlists`) has none in the list, so `GET /api/agent-models/{id}` gives it as `left` (`agentLeftOut` in [`agent_models.go`](../../internal/gui/agent_models.go): its models, `unlisted` or the groups that keep it out as `by`, and `via`, the listed routing groups its models are used through: the user's own first, then those magpie found of a model the same on another provider, listed as the model, `auto/<model>`; three are named at most). [`agentleft.js`](../../internal/gui/assets/agentleft.js), imported beside the list's read, draws a row each in the rail (no tick, the routing groups' fan) and a section each after the providers with why, in the page's language; an unlisted one has *Open {name} in Providers*, which opens its editor in the window (from the panel, `window/main?view=providers&edit=<id>`, which `mainView` passes on). A search finds one by its name or a model's (Sec_211 on X: 0-onaiproxy and its copy, 16 models each, were in no agent's list with no word why). A copy (`provider.AddCopy`, the editor's Duplicate) doesn't take *Only through routing groups* from its original: it is in none of the original's groups, so it would be in no list and serve nothing. `TestAgentModelsNameProvidersLeftForGroups`, `TestAddCopyIsListed`, `TestMainView`, `agent-models-left.test.cjs`.
 - A model picker never drops a provider kept to its agent's own sign-in without a word either. Claude's or Antigravity CLI's accounts with *Only switch {agent}'s sign-in* ticked (`Provider.KeptToAgent`) serve no request through magpie, so `Served` and `/api/groups` leave their models out, and a routing group's *Add a model* found none of agy's (Zaneyunlive on X). `/api/state` gives those models as `keptToAgent` (`provider.KeptToAgent`, `keptModels` in [`api.go`](../../internal/gui/api.go): the model, its provider and the agent, `KeptAgentName`). When a model picker's search finds one, the list ends with a line per such provider saying it only switches the agent's sign-in and how to use its models here, with *Open {name} in Providers* (the provider's editor; from the panel, the window's). The agent's own picker leaves it out, since there they are offered. The line and the unlisted models' (`keptNote`) are drawn by [`picknotes.js`](../../internal/gui/assets/picknotes.js), imported the first time a search wants one. The Providers row says *only switching {agent}'s sign-in* in place of its model count (`keptTo` on its `/api/providers` row). Not covered: an agent's model list (`openAgentModels`) has no row for such a provider. `kept-agent-picker.test.cjs`, `TestProviderRowSaysKeptToAgent`, `TestClaudeSwitchOnlyServesNothingAndStillSwitches`.
 - Every Advanced fold, a page's and an editor's (and an editor's More endpoints), is made by `advFold` in app.js, which plugin pages and lazily imported scripts call as a global; index.html's own folds carry its `adv-fold` class. One rule set in app.css (`.adv-fold`) lays them out: a block, its summary on a line above what it folds; on a page what it folds is a `.list` card as wide as the cards above it, and in an editor an `.inner` grid starting where the fields do (`--ed-at` from `edAligned`). Each opens when a value isn't its default or as the reader left it. billion-context's had been hand-made with the Library toolbar's inline-flex `.lib-more`, so its summary sat left of its content (the owner, 11-27). `adv-fold-builder.test.cjs` fails on a fold or an Advanced summary made by hand, or a summary chevron drawn outside `.adv-fold`; `adv-fold-layout.test.cjs` opens every fold on Settings and the Library's billion-context, Memory, subagent and rule editors, in both engines, every language, 1180 and 420 wide, and measures each: displayed as a block, its summary's foot above its content, and on a page its content's edges within 1px of the card beside it.

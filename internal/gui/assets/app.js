@@ -4859,12 +4859,13 @@ function scoreWord(q, o) {
 
 // popTop is the highest a popover's top edge may go, pad under the window's
 // own chrome: on a Mac window the traffic lights are drawn over the page's
-// header.top, so a list that opens upward in a short window stops under it
+// header.top, and on Windows its minimise, maximise and close (#wincap, over
+// every popover), so a list that opens upward in a short window stops under
+// it (dalek on Discord: "按厂商" sat under Windows' buttons)
+// (the buttons are as tall as the header: app.css .wincap)
 function popTop(pad) {
   const b = document.body.classList;
-  if (!b.contains("window") || !b.contains("mac")) return pad;
-  const head = document.querySelector("header.top");
-  return Math.max(0, head ? head.getBoundingClientRect().bottom : 0) + pad;
+  return b.contains("window") && (b.contains("mac") || $("#wincap").getClientRects().length) ? Math.max(0, $("header.top")?.getBoundingClientRect().bottom || 0) + pad : pad;
 }
 
 function placePop(anchor, w, h) {
@@ -18476,7 +18477,7 @@ function checkinRow(q, first, subs) {
         break;
       case "captcha":
         // the vendor wants a captcha, which magpie never solves
-        text = t("Asks for a captcha; check in in its own app") + msg;
+        text = captchaSaid(by, reason);
         break;
       case "own-app":
         // to be done in the vendor's own app, not tried again today;
@@ -21874,9 +21875,10 @@ function maskTip(anchor, v) {
   const place = () => {
     const a = anchor.getBoundingClientRect(), b = tip.getBoundingClientRect();
     const left = Math.max(8, Math.min(a.left + a.width / 2 - b.width / 2, innerWidth - b.width - 8));
+    // over it, or under it where the window's top or its own chrome (popTop) comes first
     const above = a.top - b.height - 8;
     tip.style.left = left + "px";
-    tip.style.top = (above > 8 ? above : a.bottom + 8) + "px";
+    tip.style.top = (above >= popTop(8) ? above : a.bottom + 8) + "px";
   };
   place();
   maskValue(v.p).then((s) => {
@@ -22424,6 +22426,17 @@ function ciLines(rs) {
   return [...by].map(([k, us]) => k.replace("\0", us.join(t(", "))));
 }
 
+// captchaSaid: a captcha the vendor asks for, with user's name when given.
+// A plugin's message says where to answer it, and it stands for magpie's
+// "in its own app" (plugins#2220: raccoon names its client and web page
+// and the day's deadline; bailucode its portal). A relay's is the site's
+// own refusal, said after magpie's sentence; with none, the sentence alone.
+function captchaSaid(by, msg, user) {
+  const why = msg?.trim(), own = why && by?.startsWith("plugin:");
+  return t(user == null ? own ? "Asks for a captcha" : "Asks for a captcha; check in in its own app"
+    : own ? "{user} is asked for a captcha" : "{user} is asked for a captcha; check in in the app", { user }) + (why ? " · " + why : "");
+}
+
 // ciWho: a check-in's account by the name the user gave it (name, set by
 // the server as shownOf would), else as its vendor names it
 const ciWho = (r) => r.name || r.user;
@@ -22445,7 +22458,7 @@ function wbCheckinLine(r) {
     case "inactive":
       return t(r.outcome === "inactive" ? "{user}: no check-in event now" : "{user} is not eligible", { user: ciWho(r) }) + (r.msg ? " · " + r.msg : "");
     case "captcha":
-      return t("{user} is asked for a captcha; check in in the app", { user: ciWho(r) });
+      return captchaSaid(r.by, r.msg, ciWho(r));
     case "own-app":
       return r.by === "trae"
         ? t("{user}: Trae CN refused this check-in (9074: too many taking part); check in in the Trae CN app", { user: ciWho(r) })
