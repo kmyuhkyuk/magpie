@@ -577,6 +577,8 @@ func run(args []string) error {
 			// left them behind
 			leaveSignals()
 			return claudetui.Run(args[1:])
+		case claudetui.StatusCommand: // internal: the status line of the bridge's Claude Code
+			return claudetui.RunStatus(args[1:])
 		case "statusline":
 			return statuslineCmd(args)
 		case "tools":
@@ -697,7 +699,7 @@ func run(args []string) error {
 	gateway.WhileServing = append(gateway.WhileServing, gateway.KeepBucketArchiveBounded)
 	if len(args) == 0 {
 		if hasGUI {
-			return runGUI(true, "")
+			return runOpened()
 		}
 		gateway.Serves = "tui"
 		return runTUI()

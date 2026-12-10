@@ -521,6 +521,44 @@ refused message was seen holding its own call; a `max_tokens` or
 reply told this way has no words or thinking: the model's text before
 its call is lost to the client.
 
+Such a reply is told before anything in the transcript says what its
+message cost, and with no tap (Claude Code 2.1.339 and later ignore
+`--preload`, #9445) nothing else did: it went out with no usage, so the
+Requests list showed no tokens, cache or cost, New-API counted the
+prompt itself, and the message's counts came a reply later as that
+reply's `Deferred` (ZoeCats on Discord). Claude Code's status line says
+them: it runs its `statusLine` command about 0.2s after a message ends,
+before the message is written, with the message's usage in
+`context_window.current_usage` and the cache's time to live in
+`prompt_cache.ttl` (2.1.339, against a stand-in). The helper
+(`status.go`) adds a `statusLine` to the JSON `--settings` it is given
+(left alone when that has its own, or isn't JSON, or Claude Code runs in
+WSL), running magpie's hidden `claude-status-helper` on a file in the
+tap's folder. That command writes only the counts, and the helper tells
+each change on as a `system` line, subtype `magpie_status`, read only
+while the tap is off. The reader keeps the latest usage that isn't a
+told message's (`claimed`, by prompt: input, cache reads and writes).
+A call told by itself takes it, waiting up to `statusWait` (1.5s) for
+one when the status line runs; with none fresh it goes out with no
+usage, which is billed with the next reply, as before. A call made
+within `sameMessageGap` (1s) of another's result, that one told with
+the status line's usage, is another of that message's (Claude Code runs
+a message's calls one at a time, and the next message's call comes a
+round trip to Anthropic later): it waits for nothing and tells no
+prompt. Claude Code writes a message a line a block, each with the
+whole message's usage, and the status line may have drawn the message
+as it streamed, with no output yet: the message's lines are told with
+only the output its call's reply didn't have (`byCall`, `byCallRest`,
+matched by prompt), a message's late usage is taken by one reply only
+(`lateSpent`), and a reply's start adds the output of the messages
+before even to none of its own, as a call told by itself gets no
+`message_delta` to add it to (`TestClaudeTUICallToldWithItsUsage` on
+Anthropic, Chat and Responses; `TestClaudeTUICallUsageLateStatus`;
+`TestClaudeTUISecondCallNoStatusWait`; `TestClaudeTUIRealClaudeCode`
+with `MAGPIE_REAL_PACE`, which bills every message's prompt to its own
+reply and its output once). The status line has no message id, so the
+usage is matched by time and by prompt alone.
+
 Whatever the path, a reply never stops on `tool_use` without a
 `tool_use` block. A message told whole that stops on `tool_use` but
 shows the client none of its calls (each told already by its own call,
@@ -541,9 +579,16 @@ full the conversation is, and each message re-sent what the one before
 it had: summed, a reply after a ToolSearch read 1,154,857 cached tokens
 for a 577k conversation and Claude Code compacted early (sleepy_shibe on
 Discord). The earlier messages' prompts go in `Usage.Deferred`, billed in
-the ledger and never told. The translated route's tries (the empty reply
-asked again, a loop's re-ask, a cut reply's continuation) and web search
-rounds tell theirs the same way (#5115). A later message's prompt counts
+the ledger and told apart as `usage.magpie_deferred` on every route and
+format (Anthropic, Chat, Responses, and the bridge): `magpie_deferred` is
+for billing only and never counts toward context window size, while the
+standard input and cache fields remain the last message's context size
+(#9584; omitted when there is no `Deferred`). Claude Code's own
+`WebSearch` results also increment `Usage.searches`, reported on
+Anthropic replies as `usage.server_tool_use.web_search_requests` (magpie's
+free `web_fetch` cards do not). The translated route's tries (the empty
+reply asked again, a loop's re-ask, a cut reply's continuation) and web
+search rounds tell their `Deferred` the same way (#5115, #9584). A later message's prompt counts
 replace the earlier's, a zero too (`Usage.restart`), so a field the later
 one reads nothing in is not left at the earlier's (`TestClaudeOwnCallReplyTellsLastPrompt`,
 `TestClaudeTUILateMessagePromptNotTold`, `TestRetriedReplyTellsLastPrompt`,
@@ -2547,8 +2592,9 @@ turn after an unshelve is. The lead's session file stays the lead's, and
 the branch owns its copy, as an unshelved run owns its session.
 Calls it answered nothing for get a synthetic error result. There is no
 branch with a client's own cache marks, of a `-p` run under Interactive
-only, from a run that was rewound, closed or has no session (Windows and
-WSL keep none on disk), or when the conversation before the reply isn't
+only, from a run that was rewound, closed or has no session (one in WSL,
+or one whose work folder couldn't be made, keeps none on disk; Windows,
+macOS and Linux keep theirs), or when the conversation before the reply isn't
 the one the run answered. Then, and when the cut or the resume fails, the
 run is told the whole conversation as before.
 `TestClaudeCutSessionCopiesAsFarAsTheLine` and
