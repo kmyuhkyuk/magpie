@@ -60,7 +60,7 @@ func newTitleNames(n, text int) titleNames {
 func (t *titleNames) len() int { return len(t.ids) + len(t.odd) }
 
 func (t *titleNames) put(id, name string) {
-	if len(name) == 0 || len(t.text)+len(name) > 1<<32-1 {
+	if len(name) == 0 || uint64(len(t.text))+uint64(len(name)) > 1<<32-1 {
 		return
 	}
 	at := uint64(len(t.text))<<32 | uint64(len(name))

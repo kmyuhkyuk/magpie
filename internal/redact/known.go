@@ -412,7 +412,7 @@ func (g *sentGen) put(k sentKey, pl []sentPlace) bool {
 		g.texts[k] = 0
 		return true
 	}
-	if uint64(len(g.places))+uint64(len(pl)) > math.MaxUint32 || len(g.at) >= math.MaxUint32 {
+	if uint64(len(g.places))+uint64(len(pl)) > math.MaxUint32 || uint64(len(g.at)) >= math.MaxUint32 {
 		return false
 	}
 	if len(g.at) == 0 {
