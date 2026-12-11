@@ -756,6 +756,11 @@ func planFallbackGroup(g provider.Group, ms []provider.Member, from provider.Pro
 	var asides []candidate
 	var wAsides []Weighed
 	out := planLevel(g, ms, 0, from, pl, &asides, &wAsides, []provider.Group{g})
+	if peaks(g.Routing) {
+		var order []Weighed
+		out, order = peakBehind(out, pl.order[at:], peakClock(), 0)
+		pl.order = append(pl.order[:at], order...)
+	}
 	if sinks(g.Sinks(), g.Routing) {
 		var order []Weighed
 		out, order = sinkPlanned(out, pl.order[at:])
@@ -803,6 +808,9 @@ func planGroupAs(g provider.Group, ms []provider.Member, from provider.Protocol,
 	var other bool
 	out, pl.order, pl.left, other = standInsOut(out, pl.order, pl.left, false)
 	asides, wAsides, pl.left, _ = standInsOut(asides, wAsides, pl.left, other)
+	if peaks(g.Routing) {
+		out, pl.order = peakBehind(out, pl.order, peakClock(), 0)
+	}
 	if sinks(g.Sinks(), g.Routing) {
 		out, pl.order = sinkPlanned(out, pl.order)
 	}
@@ -944,7 +952,7 @@ func planLevel(g provider.Group, ms []provider.Member, depth int, from provider.
 				}
 				sub := planned{dry: pl.dry}
 				cs := planLevel(m.Via[depth], ms[i:j], depth+1, from, &sub, asides, wAsides, hold)
-				cs, sub.order = sinkOwn(m.Via[depth], cs, sub.order)
+				cs, sub.order = sinkOwn(m.Via[depth], cs, sub.order, depth+1)
 				pl.left = append(pl.left, sub.left...)
 				pl.capped = append(pl.capped, sub.capped...)
 				pl.unlisted = append(pl.unlisted, sub.unlisted...)
@@ -1042,7 +1050,7 @@ func planLevel(g provider.Group, ms []provider.Member, depth int, from provider.
 			at := len(pl.order)
 			cs := planLevel(m.Via[depth], ms[i:j], depth+1, from, pl, asides, wAsides, hold)
 			var order []Weighed
-			cs, order = sinkOwn(m.Via[depth], cs, pl.order[at:])
+			cs, order = sinkOwn(m.Via[depth], cs, pl.order[at:], depth+1)
 			pl.order = append(pl.order[:at], order...)
 			out = append(out, cs...)
 			i = j
@@ -1061,13 +1069,18 @@ func planLevel(g provider.Group, ms []provider.Member, depth int, from provider.
 	return out
 }
 
-// sinkOwn is cs, the keys and accounts of sub, a group in a group, as
-// planLevel planned them, with those that sank behind the others when
-// sub's own Sink is on, and order, what the trace says of each, kept with
-// them (#2255, ggbdpq): a nested group is planned by its own routing
+// sinkOwn is cs, the keys and accounts of sub, a group in a group depth
+// groups down from the one asked for, as planLevel planned them, with
+// those in their plan's peak hours behind the others of their model as
+// sub's routing lets (peakBehind), then those that sank behind the others
+// when sub's own Sink is on, and order, what the trace says of each, kept
+// with them (#2255, ggbdpq): a nested group is planned by its own routing
 // (#576) and rules, and its Sink was left unread, only the group the
 // agent asked for sinking.
-func sinkOwn(sub provider.Group, cs []candidate, order []Weighed) ([]candidate, []Weighed) {
+func sinkOwn(sub provider.Group, cs []candidate, order []Weighed, depth int) ([]candidate, []Weighed) {
+	if peaks(sub.Routing) {
+		cs, order = peakBehind(cs, order, peakClock(), depth)
+	}
 	if !sinks(sub.Sinks(), sub.Routing) {
 		return cs, order
 	}
@@ -2661,15 +2674,23 @@ func saysLength(status int, body []byte) bool {
 
 // copilotGeminiMargin is how far into a Gemini model's window a request
 // must be for Copilot's bare 400 "invalid request body" to be taken as too
-// long for it. Copilot answers a Gemini conversation past the model's input
-// limit with that and nothing more: a pi session on gemini-4-neon (983,040
-// tokens) was refused at an estimate of 842,667 and 849,622, every turn,
-// while the same conversation cut to 798,942 was answered; Copilot counts
-// about 1.2 of the estimate. pi, told it as the vendor's error, never
-// compacted. The same words also answer a tool schema Copilot's Gemini
-// can't take (copilotGeminiToolsFit), on a request of any size, so the
-// margin keeps a small request's refusal the vendor's.
-const copilotGeminiMargin = 0.8
+// long for it: past the whole window, by magpie's own estimate. Copilot
+// answers a Gemini conversation past the model's input limit with that and
+// nothing more: a pi session on gemini-4-neon (983,040 tokens) was refused
+// at an estimate of 842,667 and 849,622, every turn, while the same
+// conversation cut to 798,942 was answered; Copilot counts about 1.2 of
+// the estimate. But the same words answer a request Copilot can't read
+// at any size: a tool schema Copilot's Gemini can't take
+// (copilotGeminiToolsFit), a picture cut off before its end
+// (yuushabu_buyinn on X: a Claude Code conversation at ~94K, told it was
+// too long at 0.8 of the window, compacted, and its compaction, holding
+// the same picture, was refused the same way). Told as too long, such a
+// refusal has the agent compact for nothing; told as the vendor said it,
+// an overflow under the window costs the agent one error it can compact
+// past itself. So the words are the vendor's below the window, and too
+// long only once the estimate alone, which counts less than Copilot does,
+// is past it.
+const copilotGeminiMargin = 1.0
 
 // copilotGeminiBare says a failure is Copilot's bare 400 "invalid request
 // body" for one of its Gemini models (copilotGeminiMargin), as Copilot
@@ -2716,6 +2737,14 @@ func copilotGeminiBare(p provider.Provider, model string, status int, body []byt
 // window is never less than it, nor than the most the provider's list
 // says the model may be asked for (windowMost).
 func tooLongUnsaid(p provider.Provider, model string, tokens, held, status int, body []byte) (string, bool) {
+	return tooLongUnsaidOf(p, model, func() int { return tokens }, held, status, body)
+}
+
+// tooLongUnsaidOf is tooLongUnsaid with the request's size counted only
+// once the answer could be about length: serve's failed tries, a 429 or a
+// 5xx most of them, then never read the whole request again. A count
+// below zero is a request that can't be read, never too long.
+func tooLongUnsaidOf(p provider.Provider, model string, tokens func() int, held, status int, body []byte) (string, bool) {
 	unsaid := unsaidOverflows(p, status)
 	if !unsaid && status != 400 && status != 422 {
 		return "", false
@@ -2747,12 +2776,13 @@ func tooLongUnsaid(p provider.Provider, model string, tokens, held, status int, 
 	case bare && !unsaid:
 		margin = copilotGeminiMargin
 	}
-	if float64(tokens) < float64(window)*margin {
+	est := tokens()
+	if est < 0 || float64(est) < float64(window)*margin {
 		return "", false
 	}
-	msg := fmt.Sprintf("prompt is too long: about %d tokens, more than %s's context window of %d", tokens, model, window)
-	if float64(tokens) < float64(window) {
-		msg = fmt.Sprintf("prompt is too long: about %d tokens, more than %s takes here, though its context window is %d", tokens, model, window)
+	msg := fmt.Sprintf("prompt is too long: about %d tokens, more than %s's context window of %d", est, model, window)
+	if float64(est) < float64(window) {
+		msg = fmt.Sprintf("prompt is too long: about %d tokens, more than %s takes here, though its context window is %d", est, model, window)
 	}
 	said := strings.TrimSpace(vendorMessage(body))
 	if len(said) > 200 {
