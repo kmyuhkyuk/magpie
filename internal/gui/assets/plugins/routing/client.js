@@ -888,6 +888,11 @@ function routingPage(part) {
 
   // a client the user named on the Requests page (settings.clientLooks)
   // after the agents magpie knows, which it never stands over
+  // In a list of agents (a rule's, its editor's picker) magpie's own
+  // requests go by what they are (app.js's ownAgentName), not as an agent
+  // named "magpie" (eiyuuzaki2333 on X). The stage and the rows keep
+  // "magpie": there it is the caller, and a row's tag says what it asked.
+  const ownNamed = (a) => a && ownAgentName(a.id) ? { ...a, name: ownAgentName(a.id) } : a;
   const agentOf = (id) => (state.clients || state.agents).find((a) => a.id === id)
     || (state.settings?.clientLooks?.[id] && { id, name: state.settings.clientLooks[id].name, icon: state.settings.clientLooks[id].icon || "generic" });
   // uaName is a client as the gateway names one it doesn't know
@@ -3323,8 +3328,9 @@ function routingPage(part) {
       li.classList.add("nobar");
       li.tabIndex = 0;
       li.setAttribute("role", "button");
-      li.onclick = () => toggleFold(f);
-      li.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleFold(f); } };
+      // its provider's name opens the provider instead (leads)
+      li.onclick = (e) => { if (!e.target.closest?.(".rt-open")) toggleFold(f); };
+      li.onkeydown = (e) => { if ((e.key === "Enter" || e.key === " ") && !e.target.closest?.(".rt-open")) { e.preventDefault(); toggleFold(f); } };
       f = { li, b, st, tg, n, bi, wn, pick: pk, wire: path(), key };
       folds.set(key, f);
     }
@@ -3463,6 +3469,9 @@ function routingPage(part) {
       // came to be on hover
       const tr = r.tries?.at(-1)?.effort ? r.tries.at(-1) : r.effort ? { effort: r.effort } : null;
       setText(a.ef, pc || many || !tr ? "" : tr.effort);
+      // the group it asked for opens the group's editor (KaCli on Discord)
+      const grp = !pc && !many && r.group ? r.group : null;
+      leads(a.mdl, "group", grp?.id || "", grp ? t("Edit routing group {name}", { name: grp.name || grp.id }) : "");
       const tip = [...callerLines(r), r.model, ...(tr ? [effortNote(r, tr)] : []), ...fs.map((f) => t("Folder") + ": " + f)].join("\n");
       if (a.node.title !== tip) a.node.title = tip;
     }
@@ -3825,12 +3834,25 @@ function routingPage(part) {
   // opens makes a name a way to its settings (openNamed): a group's
   // editor, a provider's, or a model lit among its provider's
   function opens(e, kind, id, title, model = "") {
-    e.className = "rt-open";
+    e.classList.add("rt-open");
     e.dataset.to = kind + "\u0000" + id;
     if (model) e.dataset.model = model;
     e.tabIndex = 0;
     e.setAttribute("role", "button");
     e.title = title;
+  }
+  // leads keeps a name on the stage a way to its settings while id is
+  // known, and plain words when it isn't (its provider not in the list):
+  // written only when it changes, as the stage is told again each second
+  function leads(e, kind, id, title) {
+    const to = id ? kind + "\u0000" + id : "";
+    if ((e.dataset.to || "") === to && (!to || e.title === title)) return;
+    if (to) return opens(e, kind, id, title);
+    e.classList.remove("rt-open");
+    delete e.dataset.to;
+    e.removeAttribute("tabindex");
+    e.removeAttribute("role");
+    e.removeAttribute("title");
   }
   // ownOf: the provider a seat's settings are under; Codex's own sign-in
   // (relayed as Codex sent it) is the codex provider's, as signInAgain has
@@ -3925,6 +3947,14 @@ function routingPage(part) {
     // what each request found, read once a pass: hundreds of a route's
     // keys each read their route's whole list again (#3164)
     const found = new Map();
+    // the providers in the list: a row's name opens its provider's editor
+    // only while it is there, so it never leads nowhere (KaCli on Discord)
+    const provIds = new Set((providers?.providers || []).map((x) => x.id));
+    const leadTo = (e, w, on) => {
+      const own = on && provIds.has(ownOf(w)) ? ownOf(w) : "";
+      leads(e, "provider", own, own ? t("Open {name} in Providers", { name: w.name || w.provider }) : "");
+    };
+    for (const fo of folds.values()) { const who = fo.b.querySelector(".who"); if (who && fo.w) leadTo(who, fo.w, true); }
     // the cards whose last request's line (.pick) came or went this pass:
     // only those change height, and nudge slides the cards under them
     const grew = [];
@@ -3983,6 +4013,8 @@ function routingPage(part) {
       const w = row.w, rest = rests.get(w.id) || rests.get(w.id + "\u0000" + (w.model || "")), resting = rest && at(rest.until) > n;
       // v: w as its bar says it, the plan's window (planSeat); f: the
       // window its words say, v but where routing held it back by its own
+      leadTo(row.nameEl, w, true);
+      leadTo(row.provEl, w, !!row.provEl.textContent);
       const v = planSeat(w);
       let f = v;
       // its account's card, the windows of the model it was weighed for
@@ -8032,7 +8064,7 @@ function routingPage(part) {
     if (r.tokens) bits.push(t("≥ {n} tokens", { n: r.tokens.toLocaleString(intlLang()) }));
     if (r.images) bits.push(t("has an image"));
     if (r.effort) bits.push(r.effort === "on" ? t("reasoning on") : t("reasoning ≥ {level}", { level: r.effort }));
-    if (r.agents?.length) bits.push(r.agents.map((id) => (state.clients || state.agents || []).find((a) => a.id === id)?.name || id).join(" / "));
+    if (r.agents?.length) bits.push(r.agents.map((id) => ownNamed((state.clients || state.agents || []).find((a) => a.id === id))?.name || id).join(" / "));
     if (r.intent) bits.push(t("asks for “{intent}”", { intent: r.intent }));
     if (r.compact) bits.push(t("compacting"));
     if (r.time) bits.push(timeText(r.time));
@@ -8593,8 +8625,13 @@ function routingPage(part) {
       else {
         // mergeQuotas is quotaall.js's: once it is in, the groups are drawn again
         if (!window.mergeQuotas) { quotaAllJS().then(() => { groupsQuotas = null; }); return []; }
-        const all = mergeQuotas(subs);
-        [ws, stops, unknown] = [all.windows, mergeQuotas(subs.map(stopping)).windows, all.unknown];
+        // accounts on several plans have no share in common: each plan's
+        // is a row of its own there (plan), which one figure would say for
+        // all of them (HuanCheng Bai on Discord: two Pros' 5 hours used up
+        // read as a Max's too), so only what adds up whatever the plan is
+        // said, as a fold says it (foldQuota)
+        const all = mergeQuotas(subs), alike = (w) => w.plan === undefined;
+        [ws, stops, unknown] = [all.windows.filter(alike), mergeQuotas(subs.map(stopping)).windows.filter(alike), all.unknown];
       }
       ws = familyWindows(ws) || [];
       if (!ws.length) continue;
@@ -13591,7 +13628,7 @@ function routingPage(part) {
         // any typed by the name the gateway gives a client it doesn't know
         // (raikyou on Discord: SillyTavern, one's own app)
         if (kinds.includes("agents")) {
-          const clients = state.clients || state.agents || [];
+          const clients = (state.clients || state.agents || []).map(ownNamed);
           // is one of them: the rule's own agents, as before; is none of
           // them: a condition, which a pause takes too
           let aw = !r.agents.length ? whereOf(r, "agent") || null : null;
