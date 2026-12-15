@@ -206,7 +206,8 @@ function renderSearch(s, keep) {
   searchMore(s, asked, set);
 }
 
-// Web search's Advanced: the search APIs asked in order, or all at once
+// Web search's rows in Models' one Advanced (moreRows, its "search"
+// part, first): the search APIs asked in order, or all at once
 // with their results merged and repeats left out (#2845's mix, heyiwei5
 // on X), what reads a page for web_fetch (iwinux on Discord), and whether
 // a search turn without a fetch tool of its own gets magpie's web_fetch
@@ -216,8 +217,7 @@ function renderSearch(s, keep) {
 // fetch. A mix of some of them, made with magpie search mix, has neither
 // choice on, and the line names them.
 function searchMore(s, asked, set) {
-  const more = $("#searchMore"), list = $("#searchMoreList");
-  list.replaceChildren();
+  const more = $("#modelsMore"), list = [];
   const readers = (s.searchVendors || []).filter((v) => v.reads && asked.some((a) => a.vendor === v.id));
   const pref = (id, name, sub, ...tools) => {
     const r = el("div", "row pref");
@@ -226,7 +226,7 @@ function searchMore(s, asked, set) {
     who.append(el("div", "name", name), el("div", "sub", sub));
     val.append(...tools);
     r.append(who, val);
-    list.append(r);
+    list.push(r);
     return r;
   };
   if (asked.length > 1) {
@@ -267,8 +267,8 @@ function searchMore(s, asked, set) {
     segs([["off", t("Off")], ["on", t("On")]], s.searchFetch ? "on" : "off",
       (v) => writingPrefs(api("settings/search-fetch", { on: v === "on" }))
         .then((ns) => { prefs = state.settings = ns; renderSettings(); }).catch(settingsErr)));
+  moreRows($("#modelsMoreList"), "search", list);
   if (s.searchFetch) more.open = true;
-  more.hidden = !list.childElementCount;
 }
 
 // Plugins › Built-in › Web search's own line (featGo): what a model that
@@ -572,6 +572,7 @@ function renderSearcher(s, keep, box) {
   };
   const icOf = (id) => choices.find((x) => x.id === id.split("/")[0])?.icon;
   const r = el("div", "row pref searcher-row");
+  r.id = "searcherRow"; // a link to it: a web search's (ownAsk)
   const who = el("div", "who");
   const sub = el("div", "sub", off ? (s.searchAll ? t("When provider search is off, only configured Search APIs are used, for every model. Without a Search API, magpie does not add a search tool.") : t("When provider search is off, only configured Search APIs are used. Without a Search API, magpie does not add a search tool. Providers' native web search is unchanged.")) : t("When a model can't search the web directly, the selected provider searches for it and returns the results. Searches may use the service's quota or incur charges; if the provider magpie picks fails, it tries other available sources, and a provider you select here gives way to the ones you add after it, in their order, then, when it can't search at all (out of quota or rate-limited), to other available sources, then to your Search APIs."));
   if (!off && v && s.searchUnused) {

@@ -1033,7 +1033,7 @@ func blocksOfIn(c json.RawMessage, view bool) []rawBlock {
 		}
 		return nil
 	}
-	if trimmed[0] != '[' || (!inHeldBody(trimmed) && !jsonValid(trimmed)) {
+	if trimmed[0] != '[' || (!validWithin(trimmed) && !jsonValid(trimmed)) {
 		return nil
 	}
 	bs := make([]rawBlock, 0, 2)
@@ -1209,7 +1209,7 @@ func (b *promptBuilder) anthropicToolResultCounts(content json.RawMessage) (toke
 		}
 		return tk, bl, 1, true
 	}
-	if trimmed[0] != '[' || (!inHeldBody(trimmed) && !jsonValid(trimmed)) {
+	if trimmed[0] != '[' || (!validWithin(trimmed) && !jsonValid(trimmed)) {
 		return 0, 0, 0, false
 	}
 	// Check for any image/document/fold-only block before emitting side effects.
@@ -1280,7 +1280,7 @@ func (b *promptBuilder) anthropicAssistantFast(role string, content json.RawMess
 		b.chat(tk, PromptPiece{Role: role, Size: bl})
 		return true
 	}
-	if trimmed[0] != '[' || (!inHeldBody(trimmed) && !jsonValid(trimmed)) {
+	if trimmed[0] != '[' || (!validWithin(trimmed) && !jsonValid(trimmed)) {
 		return false
 	}
 	// Fast validation + emit: abort only before mutating by checking shape only when needed.
@@ -1425,7 +1425,7 @@ func (b *promptBuilder) anthropicAssistantFast(role string, content json.RawMess
 
 func (b *promptBuilder) anthropicUserResultsFast(content json.RawMessage) bool {
 	trimmed := trimJSON(content)
-	if len(trimmed) == 0 || trimmed[0] != '[' || (!inHeldBody(trimmed) && !jsonValid(trimmed)) {
+	if len(trimmed) == 0 || trimmed[0] != '[' || (!validWithin(trimmed) && !jsonValid(trimmed)) {
 		return false
 	}
 	type resItem struct {
@@ -1968,10 +1968,13 @@ func (b *promptBuilder) chatCompletions(body []byte) bool {
 			Role       string          `json:"role"`
 			Content    json.RawMessage `json:"content"`
 			ToolCallID string          `json:"tool_call_id"`
-			// Reasoning: a string, read only for its size unless the
-			// pieces are kept (chatReasoningCounted)
-			Reasoning json.RawMessage `json:"reasoning_content"`
-			ToolCalls []struct {
+			// Reasoning: a string (or OpenRouter-style reasoning_details array),
+			// read only for its size unless the pieces are kept (#10301)
+			Reasoning        json.RawMessage `json:"reasoning_content"`
+			ReasoningAlt     json.RawMessage `json:"reasoning"`
+			ReasoningText    json.RawMessage `json:"reasoning_text"`
+			ReasoningDetails json.RawMessage `json:"reasoning_details"`
+			ToolCalls        []struct {
 				ID       string `json:"id"`
 				Function struct {
 					Name      string `json:"name"`
@@ -2027,7 +2030,7 @@ func (b *promptBuilder) chatCompletions(body []byte) bool {
 			b.result(m.ToolCallID, n, txt("result", strings.Join(texts, "\n")))
 		default:
 			// its reasoning, what it said and its calls, a piece each
-			if !b.chatReasoning(m.Reasoning) {
+			if !b.chatReasoning(m.Reasoning, m.ReasoningAlt, m.ReasoningText, m.ReasoningDetails) {
 				return false
 			}
 			b.chatSaid(m.Content)
@@ -2041,25 +2044,66 @@ func (b *promptBuilder) chatCompletions(body []byte) bool {
 	return true
 }
 
-// chatReasoning adds a Chat assistant message's reasoning_content, raw:
-// counted off the JSON when only sizes are read, its text when the pieces
-// are kept. false when it is no string, as decoding it into one failed.
-func (b *promptBuilder) chatReasoning(raw json.RawMessage) bool {
-	raw = trimJSON(raw)
-	if len(raw) == 0 || string(raw) == "null" {
+// chatReasoning adds a Chat assistant message's thinking from the first
+// non-empty field in messageReasoning order (reasoning_content, reasoning,
+// reasoning_text, reasoning_details), matching chat.go's chatReasoning so
+// replayed reasoning isn't missed and misattributed to PartUpstream (#10301).
+// Counted off the JSON when only sizes are read, its text when the pieces
+// are kept. false when reasoning_content is not a JSON string.
+func (b *promptBuilder) chatReasoning(content, reasoning, text, details json.RawMessage) bool {
+	for i, raw := range [...]json.RawMessage{content, reasoning, text} {
+		raw = trimJSON(raw)
+		if len(raw) == 0 || string(raw) == "null" || string(raw) == `""` {
+			continue
+		}
+		if !b.keep {
+			if n, size, ok := tokensAndLenJSONString(raw); ok {
+				if size == 0 {
+					continue
+				}
+				b.chat(n, PromptPiece{Role: "thinking", Size: size})
+				return true
+			}
+		}
+		var think string
+		if decodeJSONView(raw, &think) != nil {
+			if i == 0 {
+				return false
+			}
+			continue
+		}
+		if think == "" {
+			continue
+		}
+		b.chat(tokensOf(think), txt("thinking", think))
 		return true
 	}
-	if !b.keep {
-		if n, size, ok := tokensAndLenJSONString(raw); ok {
-			b.chat(n, PromptPiece{Role: "thinking", Size: size})
-			return true
+	details = trimJSON(details)
+	if len(details) == 0 || string(details) == "null" {
+		return true
+	}
+	var parts []struct {
+		Text    string `json:"text"`
+		Summary string `json:"summary"`
+	}
+	if decodeJSONView(details, &parts) != nil {
+		return true
+	}
+	var sb strings.Builder
+	for _, d := range parts {
+		if d.Text != "" {
+			sb.WriteString(d.Text)
+		} else if d.Summary != "" {
+			sb.WriteString(d.Summary)
 		}
 	}
-	var think string
-	if decodeJSONView(raw, &think) != nil {
-		return false
+	if think := sb.String(); think != "" {
+		if !b.keep {
+			b.chat(tokensOf(think), PromptPiece{Role: "thinking", Size: len(think)})
+		} else {
+			b.chat(tokensOf(think), txt("thinking", think))
+		}
 	}
-	b.chat(tokensOf(think), txt("thinking", think))
 	return true
 }
 
@@ -2122,7 +2166,7 @@ func partsCounted(c json.RawMessage, images bool, parts []partCount) (_ []partCo
 	case c[0] == '"':
 		n, l, ok := tokensAndLenJSONString(c)
 		return append(parts, partCount{n, l}), ok
-	case c[0] != '[' || (!inHeldBody(c) && !jsonValid(c)):
+	case c[0] != '[' || (!validWithin(c) && !jsonValid(c)):
 		return parts, false
 	}
 	ok = true

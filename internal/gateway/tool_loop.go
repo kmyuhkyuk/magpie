@@ -93,7 +93,7 @@ func (s *Server) toolLoopGuard(w http.ResponseWriter, r *http.Request, from prov
 func loopIn(from provider.Protocol, body []byte) (_ *Request, _ toolLoop, ok bool) {
 	// the newest few items first: a conversation whose newest two turns
 	// differ is in no loop, and that is most turns of most conversations
-	tail, whole := tailOfN(from, body, peekItems)
+	tail, whole := peekOf(from, body)
 	if !whole {
 		if req, err := parse(from, tail); err == nil && !mayRepeat(req.Messages) {
 			return nil, toolLoop{}, false
@@ -178,9 +178,24 @@ func tailOf(from provider.Protocol, body []byte) []byte {
 // request, a sixth of all the gateway allocated for it.
 const peekItems = 2 * 8
 
+// peekOf is the body the guard reads first: a request of the newest
+// peekItems of its conversation and nothing else, as mayRepeat reads the
+// messages only, and the messages are read alone. With the request's
+// tools and system beside them (~73 KB a Claude Code request), they were
+// copied and parsed on every turn of a long conversation. whole is
+// tailOfN's.
+func peekOf(from provider.Protocol, body []byte) (_ []byte, whole bool) {
+	return tailOfIn(from, body, peekItems, true)
+}
+
 // tailOfN is tailOf with the newest keep items (at most tailItems), and
 // whole true when the list had no more than keep, the body as it came.
 func tailOfN(from provider.Protocol, body []byte, keep int) (_ []byte, whole bool) {
+	return tailOfIn(from, body, keep, false)
+}
+
+// tailOfIn is tailOfN; bare, the conversation alone, under its key.
+func tailOfIn(from provider.Protocol, body []byte, keep int, bare bool) (_ []byte, whole bool) {
 	list := getIn(body, conversationKey[from])
 	if !list.IsArray() || list.Index <= 0 {
 		return body, true
@@ -202,19 +217,24 @@ func tailOfN(from provider.Protocol, body []byte, keep int) (_ []byte, whole boo
 		return body, true
 	}
 	first, last := ring[n%keep], ring[(n-1)%keep]
+	items := last.index + len(last.raw) - first.index + 2
+	head, rest := body[:list.Index], body[list.Index+len(list.Raw):]
+	if bare {
+		head, rest = append(append([]byte(`{"`), conversationKey[from]...), `":`...), []byte("}")
+	}
 	// a slice made to its size, not a bytes.Buffer: under -race the
 	// Buffer's Grow allocates its slice twice
-	b := make([]byte, 0, len(body)-list.Index-len(list.Raw)+last.index+len(last.raw)-first.index+list.Index+2)
-	b = append(b, body[:list.Index]...)
-	b = append(b, '[')
+	out := make([]byte, 0, len(head)+items+len(rest))
+	out = append(out, head...)
+	out = append(out, '[')
 	for i := range keep {
 		if i > 0 {
-			b = append(b, ',')
+			out = append(out, ',')
 		}
-		b = append(b, ring[(n+i)%keep].raw...)
+		out = append(out, ring[(n+i)%keep].raw...)
 	}
-	b = append(b, ']')
-	return append(b, body[list.Index+len(list.Raw):]...), false
+	out = append(out, ']')
+	return append(out, rest...), false
 }
 
 // toolLoop is a conversation's newest exchange and how many turns in a row
@@ -540,11 +560,36 @@ var runNoise = []struct {
 	{`"duration_seconds"`, lazyre.New(`("duration_seconds"\s*:\s*)[0-9.eE+-]+`), "${1}#"},
 }
 
+// benchLine and benchOk are what go test -bench writes of the run itself
+// rather than of what it found, which differs every time the same
+// benchmark runs: the iteration count and every number-with-unit column of
+// a result line, and the package summary's elapsed seconds. The
+// benchmark's name, its status (ok, FAIL) and the package stay, so a
+// benchmark whose code changed is still a different result.
+var (
+	// benchLine is a result line's jittered numbers: "BenchmarkParse-8
+	// 1000 123.4 ns/op 5.1 MB/s 320 B/op 2 allocs/op", a custom metric
+	// (MB/req, B/op-saved) among them. Only a number with a unit Go's
+	// testing writes is taken, so "ns/operations" and prose after the
+	// numbers are left alone.
+	benchLine = lazyre.New(`(?m)^(Benchmark\S*)[ \t]+[0-9]+(?:[ \t]+[0-9.]+ [A-Za-zµ]+/(?:op(?:-[A-Za-z0-9]+)*|s|sec|req|iter|ns|ms|µs))+(\r?)$`)
+	// benchOk is a summary line's elapsed time: Go's cmd/go prints "ok  \t"
+	// (two spaces, a tab) before the package, FAIL a plain tab.
+	benchOk = lazyre.New(`(?m)^(ok|FAIL)([ \t]*\t)([^\t\n]+)[ \t]+[0-9.]+s([ \r]*)$`)
+)
+
 func steadyResult(s string) string {
 	for _, n := range runNoise {
 		if strings.Contains(s, n.mark) {
 			s = n.re.ReplaceAllString(s, n.with)
 		}
+	}
+	// benchmark noise only where the result really is a benchmark's: a
+	// plain TSV whose rows start with ok, or source that mentions ns/op,
+	// is left as it is
+	if strings.Contains(s, "ns/op") && benchLine.MatchString(s) {
+		s = benchLine.ReplaceAllString(s, "${1} #${2}")
+		s = benchOk.ReplaceAllString(s, "${1}${2}${3}\t#${4}")
 	}
 	return s
 }
